@@ -513,6 +513,46 @@ function renderCompetenciesContent(data){
   target.innerHTML=`<div class="panel-heading"><div><h3>Desempenho por competência</h3><p>Consolidação das pontuações registradas.</p></div></div>${pedFiltersMarkup(data)}<div id="pedCompetencyTable"></div>`;
   wirePedFilters(data,draw);draw();
 }
+// Importação de relatório original SAEP, sem duplicar notas gerais.
+function parseCompetencyReport(wb){
+ const names=['Cruzamento','Itens','Detalhes'];
+ const rows=names.map(n=>{const name=wb.SheetNames.find(s=>resultNorm(s)===resultNorm('D. por Competência - '+n));if(!name)throw Error('Aba ausente: '+n);return XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:false,blankrows:true});});
+ const norm=resultNorm, txt=v=>String(v??'').trim();
+ const num=(v,pct=false)=>{const s=txt(v);if(!(pct?/^\d+(?:[,.]\d+)?\s*%$/:/^\d+(?:[,.]\d+)?$/).test(s))throw Error('Indicador inválido: '+s);const n=Number(s.replace('%','').replace(',','.'));if(!Number.isFinite(n)||(pct&&n>100))throw Error('Indicador fora da faixa.');return n;};
+ const meta=rows[0][5].slice(0,6).map(txt);
+ for(const r of rows){if(r[5].slice(0,6).map(txt).join('|')!==meta.join('|'))throw Error('Indicadores divergentes entre abas.');}
+ const [curso,avaliacao,periodo,media,acertos,erros]=meta;
+ const header=(r,keys)=>{const i=r.findIndex(x=>keys.every((k,j)=>norm(x[j])===norm(k)));if(i<0)throw Error('Cabeçalho não encontrado: '+keys[0]);return i;};
+ const crossKeys=['Subfunção','Padrão de desempenho','Capacidade','Conhecimento','Aproveitamento'];
+ const itemKeys=['Identificador','Dificuldade','Acertos','Erros','Gabarito','A','B','C','D','E','Em branco'];
+ const cross=rows[0].slice(header(rows[0],crossKeys)+1).filter(r=>r.some(Boolean)).map(r=>({subfuncao:txt(r[0]),padrao:txt(r[1]),capacidade:txt(r[2]),conhecimento:txt(r[3]),aproveitamento:num(r[4],true)}));
+ const item=r=>{if(!/^SAEP_\d+$/i.test(txt(r[0]))||! /^[A-E]$/.test(txt(r[4])))throw Error('Item inválido.');return {identificador:txt(r[0]),dificuldade:txt(r[1]),acertos:num(r[2],true),erros:num(r[3],true),gabarito:txt(r[4]),distribuicao:r.slice(5,11).map(v=>num(v,true))};};
+ const items=rows[1].slice(header(rows[1],itemKeys)+1).filter(r=>r.some(Boolean)).map(item);
+ let context=null,q=null;const details=[],turmas=new Set(),matriculas=new Set();
+ for(const r of rows[2].slice(10)){
+  if(!r.some(Boolean))continue;
+  if(norm(r[0])==='(avaliar a capacidade de) capacidade'||norm(r[0])==='identificador'||norm(r[0])==='dr')continue;
+  if(/^SAEP_\d+$/i.test(txt(r[0]))){if(!context)throw Error('Item sem contexto.');q=item(r);details.push({...context,...q});continue;}
+  if(txt(r[0])==='MG' || (txt(r[3])&&txt(r[5])&&q&& !txt(r[4]).endsWith('%'))){if(!q)throw Error('Resposta sem item.');turmas.add(txt(r[3]));matriculas.add(txt(r[5]));continue;}
+  if(txt(r[4]).endsWith('%')){context={capacidade:txt(r[0]),subfuncao_padrao:txt(r[1]),funcao:txt(r[2]),conhecimento:txt(r[3]),aproveitamento:num(r[4],true)};q=null;continue;}
+  throw Error('Linha de detalhes não reconhecida.');
+ }
+ if(!cross.length||!items.length||!details.length||turmas.size!==1||!matriculas.size)throw Error('Relatório incompleto ou com múltiplas turmas.');
+ return {curso,avaliacao,periodo,media:num(media,true),acertos:num(acertos),erros:num(erros),cross,items,details,turma:[...turmas][0],matriculas:[...matriculas]};
+}
+function mountCompetencyReport(data,target){
+ const host=document.createElement('div');host.className='inline-form';target.append(host);
+ host.innerHTML=`<h3>Relatório original por competência</h3><label>Aplicação<select data-cr-app><option value="">Selecione a aplicação</option>${data.applications.map(a=>`<option value="${safeText(a.id)}">${safeText(data.turmas.find(t=>t.id===a.turma_id)?.nome)} · ${safeText(data.simulados.find(s=>s.id===a.simulado_id)?.nome)} · ${safeText(dateFmt(a.data_aplicacao))}</option>`).join('')}</select></label>${canPreviewResultImport()?'<button class="secondary" data-cr-open>Importar relatório por competência (Excel)</button><div data-cr-form hidden><label>Matriz<select data-cr-matrix></select></label><label>Arquivo original<input data-cr-file type="file" accept=".xlsx,.xls"></label><p data-cr-preview></p><button class="primary" data-cr-save disabled>Confirmar importação</button></div>':''}<div data-cr-status aria-live="polite"></div><div data-cr-report></div>`;
+ const el=s=>host.querySelector(s),app=el('[data-cr-app]'),status=el('[data-cr-status]'),report=el('[data-cr-report]'),file=el('[data-cr-file]'),matrix=el('[data-cr-matrix]'),save=el('[data-cr-save]'),preview=el('[data-cr-preview]');let pending=null,version=0,busy=false;
+ const client=saepSession.client;
+ const table=(headers,rows)=>`<div class="table-wrap"><table><thead><tr>${headers.map(x=>`<th>${safeText(x)}</th>`).join('')}</tr></thead><tbody>${rows.map(r=>`<tr>${r.map(x=>`<td>${safeText(x)}</td>`).join('')}</tr>`).join('')}</tbody></table></div>`;
+ async function refresh(){const token=++version;pending=null;if(save)save.disabled=true;if(file)file.value='';if(preview)preview.textContent='';report.innerHTML='';status.textContent='';if(matrix)matrix.innerHTML='';const a=data.applications.find(x=>x.id===app.value);if(!a)return;try{const res=await client.from('relatorios_competencia_saep').select('arquivo_nome,desempenho_medio,acertos_medio,erros_medio,cruzamentos,itens,detalhes').eq('aplicacao_id',a.id).maybeSingle();if(res.error)throw res.error;if(token!==version)return;if(res.data){const r=res.data;report.innerHTML=`<p><b>${safeText(r.arquivo_nome)}</b> · Média ${scoreFmt(r.desempenho_medio)}% · Acertos ${scoreFmt(r.acertos_medio)} · Erros ${scoreFmt(r.erros_medio)}</p><h4>Cruzamentos</h4>${table(['Capacidade','Conhecimento','Subfunção','Padrão','Aproveitamento (%)'],r.cruzamentos.map(x=>[x.capacidade,x.conhecimento,x.subfuncao,x.padrao,x.aproveitamento]))}<h4>Itens (identificadores únicos)</h4>${table(['Identificador','Dificuldade','Acertos (%)','Erros (%)','Gabarito'],[...new Map(r.itens.map(x=>[x.identificador,x])).values()].map(x=>[x.identificador,x.dificuldade,x.acertos,x.erros,x.gabarito]))}`;status.textContent='Relatório já importado.';return;}status.textContent='Nenhum relatório importado para esta aplicação.';if(matrix){const t=data.turmas.find(x=>x.id===a.turma_id);const m=await client.from('matrizes').select('id,itinerario_versao,versao_matriz,periodo_aplicacao').eq('curso_id',t.curso_id);if(m.error)throw m.error;if(token!==version)return;matrix.innerHTML='<option value="">Selecione a matriz</option>'+m.data.map(x=>`<option value="${safeText(x.id)}">Itinerário ${safeText(x.itinerario_versao)} · Versão ${safeText(x.versao_matriz)} · ${safeText(x.periodo_aplicacao)}</option>`).join('');}}catch(e){if(token===version)status.textContent=e.message;}}
+ app.onchange=refresh;if(data.applications.length===1){app.value=data.applications[0].id;refresh();}
+ if(!file)return;el('[data-cr-open]').onclick=()=>{el('[data-cr-form]').hidden=!el('[data-cr-form]').hidden;};matrix.onchange=()=>{version++;pending=null;file.value='';preview.textContent='';save.disabled=true;};
+ file.onchange=async()=>{const token=++version;pending=null;save.disabled=true;preview.textContent='Validando...';try{const f=file.files[0],a=data.applications.find(x=>x.id===app.value),mid=matrix.value;if(!f||!a||!mid)throw Error('Selecione aplicação, matriz e arquivo.');if(f.size>10485760||!window.XLSX)throw Error('Arquivo acima de 10 MB ou leitor Excel indisponível.');const r=parseCompetencyReport(XLSX.read(await f.arrayBuffer(),{type:'array'}));const t=data.turmas.find(x=>x.id===a.turma_id),sim=data.simulados.find(x=>x.id===a.simulado_id);if(t.unidade_id!==saepSession.profile.unidade_id||resultNorm(t.nome)!==resultNorm(r.turma)||resultNorm(t.curso_nome)!==resultNorm(r.curso)||resultNorm(sim?.nome)!==resultNorm(r.avaliacao))throw Error('Curso, turma ou avaliação incompatível.');const notes=data.results.filter(x=>x.aplicacao_id===a.id&&x.competencia_id===null);const ids=new Set(notes.map(x=>x.aluno_id));const enroll=new Set(data.students.filter(x=>ids.has(x.id)).map(x=>String(x.matricula).trim()));if(enroll.size!==r.matriculas.length||r.matriculas.some(x=>!enroll.has(x)))throw Error('Matrículas não correspondem às notas gerais.');if(Math.abs(notes.reduce((s,x)=>s+Number(x.pontuacao),0)/notes.length-r.media)>0.011)throw Error('Média divergente das notas gerais.');const caps=await client.from('capacidades_matriz').select('id,codigo,descricao').eq('matriz_id',mid);if(caps.error)throw caps.error;const cn=x=>resultNorm(x).replace('intepretar','interpretar').replace(/\.$/,'');for(const x of [...r.cross,...r.details]){const matches=caps.data.filter(c=>cn(c.descricao)===cn(x.capacidade));if(matches.length!==1)throw Error('Capacidade não localizada na matriz: '+x.capacidade);x.capacidade_id=matches[0].id;x.codigo=matches[0].codigo;}if(token!==version||!host.isConnected)return;pending={p_aplicacao_id:a.id,p_matriz_id:mid,p_arquivo_nome:f.name,p_periodo_vigencia:r.periodo,p_desempenho_medio:r.media,p_acertos_medio:r.acertos,p_erros_medio:r.erros,p_cruzamentos:r.cross,p_itens:r.items,p_detalhes:r.details};preview.textContent=`${r.turma} · ${r.media}% · ${r.cross.length} cruzamentos · ${r.items.length} linhas de itens · ${r.details.length} detalhes agregados. Confira a data e a matriz selecionadas. Nenhum dado gravado.`;save.disabled=false;}catch(e){if(token===version)preview.textContent=e.message;}};
+ save.onclick=async()=>{if(!pending||busy||!confirm('Confirma o vínculo do relatório à aplicação e matriz selecionadas?'))return;busy=true;save.disabled=true;app.disabled=matrix.disabled=file.disabled=true;try{const res=await client.rpc('saep_importar_relatorio_competencia',pending);if(res.error)throw res.error;if(!res.data?.sucesso)throw Error('Retorno não confirmado.');pending=null;await refresh();toast('Relatório importado.');}catch(e){status.textContent='Importação não confirmada: '+e.message+'. Consulte antes de repetir.';pending=null;}finally{busy=false;app.disabled=matrix.disabled=file.disabled=false;}};
+}
+
 function renderReportsContent(data){
   const target=document.getElementById('pedagogicalPanel'); if(!target)return;
   if(!data.turmas.length){target.innerHTML='<p class="muted">Não há turmas disponíveis para este perfil.</p>';return;}
@@ -533,6 +573,7 @@ target.innerHTML=`<div class="panel-heading"><div><h3>Relatórios pedagógicos</
 wirePedFilters(data,draw);
 wireResultImportPreview();
 draw();
+mountCompetencyReport(data,target);
 }
 async function renderPedagogicalView(name){
   const target=document.getElementById('pedagogicalPanel'); if(!target)return;
