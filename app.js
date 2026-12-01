@@ -31,11 +31,14 @@ const views={
  <div class="calendar-grid" id="calendarGrid"></div>
  <div class="selected-day" id="selectedDay"><h3>Aplicações do dia</h3><p>Selecione uma data no calendário para visualizar os detalhes.</p></div>
  <div class="calendar-actions"><button class="primary" id="newApplication">＋ Cadastrar aplicação</button></div>
- <div class="inline-form hidden" id="applicationForm"><h3>Nova aplicação</h3><div class="form-grid">
- <label>Turma<input id="appTurma" placeholder="Nome da turma"></label><label>Curso<input id="appCurso" placeholder="Curso"></label>
- <label>Data<input id="appDate" type="date"></label><label>Professor<select id="appProfessor"><option value="">Selecione</option></select></label>
- <label>Status<select id="appStatus"><option>Agendado</option><option>Pendente</option></select></label></div>
- <div class="form-actions"><button class="primary" id="saveApplication">Salvar aplicação</button><button class="secondary" id="cancelApplication">Cancelar</button></div></div>
+  <dialog id="applicationForm" style="width:min(680px,94vw);max-height:90vh;overflow:auto;border:1px solid #dce4ec;border-radius:14px;padding:24px;color:inherit;background:white"><h3>Nova aplicação SAEP</h3><div class="form-grid">
+  <label>Data<input id="appDate" type="date"></label><label>Horário<input id="appTime" type="time"></label>
+  <label>Professor<select id="appProfessor"></select></label><label>E-mail<input id="appEmail" readonly></label>
+  <label>Turma<select id="appTurma"></select></label><label>Curso<input id="appCurso" readonly></label>
+  <label>Status<select id="appStatus"><option>Agendado</option><option>Pendente</option><option>Concluído</option></select></label></div>
+  <p class="hint" id="agendaHint"></p><details><summary>Visualizar e editar e-mail</summary><label>Assunto<input class="text-input" id="appSubject"></label><label>Mensagem<textarea id="appMessage" rows="12" style="width:100%"></textarea></label><button class="secondary" id="reloadAppMail">Recarregar modelo padrão</button></details>
+  <p class="hint">Agendamentos salvos neste navegador. O envio é confirmado no seu aplicativo de e-mail.</p>
+  <div class="form-actions"><button class="primary" id="saveApplication">Salvar agendamento</button><button class="secondary" id="sendApplication">Salvar e abrir e-mail</button><button class="secondary" id="cancelApplication">Cancelar</button></div></dialog>
  </div>`],
  turmas:["Turmas e alunos",`<div class="panel" id="turmasPanel"><div class="panel-heading"><div><h3>Turmas e estudantes</h3><p>Consulta de estudantes vinculados às turmas disponíveis no seu perfil.</p></div></div><p class="muted">Carregando dados do Supabase...</p></div>`],
  resultados:["Resultados e notas",`<div class="panel" id="pedagogicalPanel"><div class="panel-heading"><div><h3>Resultados e notas</h3><p>Notas registradas nas aplicações das turmas acessíveis ao seu perfil.</p></div></div><p class="muted">Carregando resultados do Supabase...</p></div>`],
@@ -69,6 +72,7 @@ const safeText = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&
 window.addEventListener('saep:profile-ready', event => {
   saepSession = event.detail || saepSession;
   if (currentView === 'dashboard') loadDashboardTurmas();
+  if (currentView === 'agenda') initAgenda();
 });
 async function getTurmasDoUsuario(){
   const {client, profile} = saepSession;
@@ -685,6 +689,11 @@ const defaultMail = {
 };
 function getMail(){try{return {...defaultMail,...JSON.parse(localStorage.getItem("saep_mail_template")||"{}")}}catch(e){return defaultMail}}
 function persistProfessors(){localStorage.setItem("saep_professors",JSON.stringify(professors))}
+// Agenda independente dos indicadores demonstrativos; armazenamento local por perfil.
+let agendaClasses=[], agendaUnits=[], agendaEditId=null;
+function agendaKey(){return 'saep_agenda_v1_'+(saepSession.profile?.id||'');}
+function agendaEvents(){if(!saepSession.profile?.id)return [];try{return JSON.parse(localStorage.getItem(agendaKey())||'[]')}catch{return []}}
+function agendaCanManage(){return ['administrador','coordenacao'].includes(saepSession.profile?.papel)&&saepSession.profile?.ativo!==false;}
 function renderCalendar(){
  const y=calendarMonth.getFullYear(),m=calendarMonth.getMonth();
  $("#monthLabel").textContent=calendarMonth.toLocaleDateString("pt-BR",{month:"long",year:"numeric"});
@@ -694,36 +703,50 @@ function renderCalendar(){
  for(let i=0;i<offset;i++)html+=`<div class="calendar-day empty"></div>`;
  for(let d=1;d<=days;d++){
   const date=new Date(y,m,d),key=`${y}-${String(m+1).padStart(2,"0")}-${String(d).padStart(2,"0")}`;
-  const events=demo.applications.filter(a=>a.data===key);
+  const events=agendaEvents().filter(a=>a.data===key);
   const today=new Date();const isToday=date.toDateString()===today.toDateString();
   html+=`<button class="calendar-day ${isToday?"today":""} ${selectedCalendarDate===key?"selected":""}" data-date="${key}"><span>${d}</span><div class="day-dots">${events.map(e=>`<i class="${e.status==="Concluído"?"done-dot":e.status==="Agendado"?"scheduled-dot":"pending-dot"}"></i>`).join("")}</div>${events.length?`<small>${events.length} aplicação(ões)</small>`:""}</button>`;
  }
  $("#calendarGrid").innerHTML=html;
- $("#calendarGrid").querySelectorAll("[data-date]").forEach(b=>b.addEventListener("click",()=>{selectedCalendarDate=b.dataset.date;renderCalendar();renderSelectedDay()}));
+ $("#calendarGrid").querySelectorAll("[data-date]").forEach(b=>b.addEventListener("click",()=>{selectedCalendarDate=b.dataset.date;renderCalendar();openAgendaForm(selectedCalendarDate)}));
  renderSelectedDay();
 }
 function renderSelectedDay(){
  const target=$("#selectedDay");if(!target)return;
- if(!selectedCalendarDate){target.innerHTML="<h3>Aplicações do dia</h3><p>Selecione uma data no calendário para visualizar os detalhes.</p>";return}
- const events=demo.applications.filter(a=>a.data===selectedCalendarDate);
- target.innerHTML=`<h3>${fmtDate(selectedCalendarDate)} · Aplicações</h3>`+(events.length?events.map(a=>`<div class="event-card"><div><b>${a.turma}</b><small>${a.curso} · Professor: ${a.professor}</small></div><span class="status ${a.status==="Concluído"?"done":a.status==="Agendado"?"scheduled":"pending"}">${a.status}</span></div>`).join(""):"<p>Nenhuma aplicação cadastrada para esta data.</p>");
+ if(!selectedCalendarDate){target.innerHTML='<h3>Aplicações do dia</h3><p>Selecione uma data no calendário.</p>';return;}
+ const events=agendaEvents().filter(a=>a.data===selectedCalendarDate);
+ target.innerHTML=`<h3>${fmtDate(selectedCalendarDate)} · Aplicações</h3>`+(events.length?events.map(a=>`<div class="event-card"><div><b>${safeText(a.turma)}</b><small>${safeText(a.curso)} · ${safeText(a.professor)} · ${safeText(a.horario||'')}</small></div><span class="status ${a.status==='Concluído'?'done':a.status==='Agendado'?'scheduled':'pending'}">${safeText(a.status)}</span>${agendaCanManage()?`<button class="secondary" data-agenda-edit="${safeText(a.id)}">Editar / reenviar</button><button class="secondary" data-agenda-remove="${safeText(a.id)}">Cancelar aplicação</button>`:''}</div>`).join(''):'<p>Nenhuma aplicação cadastrada para esta data.</p>');
+ target.querySelectorAll('[data-agenda-edit]').forEach(b=>b.onclick=()=>openAgendaForm(selectedCalendarDate,events.find(a=>a.id===b.dataset.agendaEdit)));
+ target.querySelectorAll('[data-agenda-remove]').forEach(b=>b.onclick=()=>{if(agendaCanManage()&&confirm('Cancelar este agendamento?')){try{localStorage.setItem(agendaKey(),JSON.stringify(agendaEvents().filter(a=>a.id!==b.dataset.agendaRemove)));renderCalendar();toast('Agendamento cancelado. Nenhum e-mail enviado.')}catch(e){toast('Não foi possível salvar a alteração.')}}});
+}
+function agendaDetails(){const t=agendaClasses.find(t=>t.id===$('#appTurma').value),p=professors.find(p=>p.email===$('#appProfessor').value);return {t,p,unit:agendaUnits.find(u=>u.id===t?.unidade_id)?.nome||''};}
+function fillAgendaMail(){const {t,p,unit}=agendaDetails(),m=getMail(),date=$('#appDate').value,time=$('#appTime').value;const fields={TURMA:t?.nome||'',CURSO:t?.curso_nome||'',DATA:date?fmtDate(date)+(time?' às '+time:''):'',PROFESSOR:p?.name||'',UNIDADE:unit};const fill=s=>String(s||'').replace(/\{([A-Z_]+)\}/g,(all,k)=>Object.hasOwn(fields,k)?fields[k]:all);$('#appEmail').value=p?.email||'';$('#appCurso').value=t?.curso_nome||'';$('#appSubject').value=fill(m.subject);$('#appMessage').value=fill(m.body)+'\n\n'+fill(m.signature);}
+async function openAgendaForm(date,event=null){
+ if(!agendaCanManage()){toast('Agendamento disponível para administração e coordenação.');return;}
+ const dlg=$('#applicationForm');if(!dlg||dlg.open)return;agendaEditId=event?.id||null;
+ $('#appDate').value=date;$('#appTime').value=event?.horario||'';$('#appStatus').value=event?.status||'Agendado';
+ $('#appProfessor').innerHTML='<option value="">Selecione</option>'+professors.map(p=>`<option value="${safeText(p.email)}">${safeText(p.name)}</option>`).join('');$('#appProfessor').value=event?.email||'';
+ $('#appTurma').innerHTML='<option value="">Carregando turmas...</option>';$('#agendaHint').textContent='Consultando turmas cadastradas...';$('#saveApplication').disabled=$('#sendApplication').disabled=true;fillAgendaMail();dlg.showModal();
+ try{const {client}=saepSession;const [ts,us]=await Promise.all([getTurmasDoUsuario(),client.from('unidades').select('id,nome')]);if(us.error)throw us.error;if(!dlg.isConnected||!dlg.open)return;agendaClasses=ts;agendaUnits=us.data||[];$('#appTurma').innerHTML='<option value="">Selecione</option>'+ts.map(t=>`<option value="${safeText(t.id)}">${safeText(t.nome)} · ${safeText(t.curso_nome)}</option>`).join('');$('#appTurma').value=event?.turma_id||'';fillAgendaMail();if(event){$('#appSubject').value=event.subject;$('#appMessage').value=event.message;}$('#agendaHint').textContent=professors.length?'':'Cadastre um professor na aba Professores.';$('#saveApplication').disabled=$('#sendApplication').disabled=false;}catch(e){if(dlg.isConnected)$('#agendaHint').textContent='Não foi possível consultar turmas: '+e.message;}
+}
+function saveAgenda(send){
+ if(!agendaCanManage())return;const {t,p}=agendaDetails(),data=$('#appDate').value,horario=$('#appTime').value,subject=$('#appSubject').value.trim(),message=$('#appMessage').value;
+ if(!t||!p||!data||!subject||!message.trim()||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)){toast('Informe data, turma, professor e mensagem válidos.');return;}
+ const event={id:agendaEditId||crypto.randomUUID(),turma_id:t.id,turma:t.nome,curso:t.curso_nome,data,horario,professor:p.name,email:p.email,status:$('#appStatus').value,subject,message};
+ try{localStorage.setItem(agendaKey(),JSON.stringify([...agendaEvents().filter(a=>a.id!==event.id),event]));}catch(e){toast('Não foi possível salvar o agendamento.');return;}
+ selectedCalendarDate=data;calendarMonth=new Date(data+'T12:00:00');$('#applicationForm').close();renderCalendar();toast(send?'Agendamento salvo. Confirme o envio no aplicativo de e-mail.':'Agendamento salvo neste navegador.');
+ if(send)window.location.href='mailto:'+encodeURIComponent(p.email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(message);
 }
 function initAgenda(){
- if(!$("#calendarGrid"))return;
- $("#prevMonth").onclick=()=>{calendarMonth.setMonth(calendarMonth.getMonth()-1);renderCalendar()};
- $("#nextMonth").onclick=()=>{calendarMonth.setMonth(calendarMonth.getMonth()+1);renderCalendar()};
- $("#todayMonth").onclick=()=>{calendarMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);selectedCalendarDate=null;renderCalendar()};
- $("#newApplication").onclick=()=>{$("#applicationForm").classList.toggle("hidden");$("#appProfessor").innerHTML='<option value="">Selecione</option>'+professors.map(p=>`<option>${p.name}</option>`).join("")};
- $("#cancelApplication").onclick=()=>$("#applicationForm").classList.add("hidden");
- $("#saveApplication").onclick=()=>{
-  const turma=$("#appTurma").value.trim(),curso=$("#appCurso").value.trim(),data=$("#appDate").value,professor=$("#appProfessor").value,status=$("#appStatus").value;
-  if(!turma||!curso||!data||!professor){toast("Preencha turma, curso, data e professor.");return}
-  const p=professors.find(x=>x.name===professor);
-  demo.applications.push({turma,curso,data,professor,status,media:0,email:p?.email||""});
-  selectedCalendarDate=data;calendarMonth=new Date(data+"T12:00:00");renderCalendar();$("#applicationForm").classList.add("hidden");
-  toast(p?.email?"Aplicação cadastrada. O aviso ficará pronto para envio após a integração de e-mail.":"Aplicação cadastrada.");
- };
- renderCalendar();
+ if(!$('#calendarGrid'))return;
+ $('#prevMonth').onclick=()=>{calendarMonth.setMonth(calendarMonth.getMonth()-1);renderCalendar()};
+ $('#nextMonth').onclick=()=>{calendarMonth.setMonth(calendarMonth.getMonth()+1);renderCalendar()};
+ $('#todayMonth').onclick=()=>{calendarMonth=new Date(new Date().getFullYear(),new Date().getMonth(),1);selectedCalendarDate=null;renderCalendar()};
+ $('#newApplication').onclick=()=>openAgendaForm(selectedCalendarDate||new Date().toLocaleDateString('sv-SE'));
+ $('#newApplication').disabled=!agendaCanManage();$('#cancelApplication').onclick=()=>$('#applicationForm').close();
+ $('#saveApplication').onclick=()=>saveAgenda(false);$('#sendApplication').onclick=()=>saveAgenda(true);
+ for(const id of ['appDate','appTime','appProfessor','appTurma'])$('#'+id).onchange=()=>{if(confirm('Atualizar a mensagem com o modelo padrão? Alterações manuais serão substituídas.'))fillAgendaMail();else{const {t,p}=agendaDetails();$('#appEmail').value=p?.email||'';$('#appCurso').value=t?.curso_nome||'';}};
+ $('#reloadAppMail').onclick=()=>fillAgendaMail();renderCalendar();
 }
 function initProfessors(){
  if(!$("#professorRows"))return;
