@@ -37,8 +37,8 @@ const views={
   <label>Turma<select id="appTurma"></select></label><label>Curso<input id="appCurso" readonly></label>
   <label>Status<select id="appStatus"><option>Agendado</option><option>Pendente</option><option>Concluído</option></select></label></div>
   <p class="hint" id="agendaHint"></p><details><summary>Visualizar e editar e-mail</summary><label>Assunto<input class="text-input" id="appSubject"></label><label>Mensagem<textarea id="appMessage" rows="12" style="width:100%"></textarea></label><button class="secondary" id="reloadAppMail">Recarregar modelo padrão</button></details>
-  <p class="hint">Agendamentos salvos neste navegador. O envio é confirmado no seu aplicativo de e-mail.</p>
-  <div class="form-actions"><button class="primary" id="saveApplication">Salvar agendamento</button><button class="secondary" id="sendApplication">Salvar e abrir e-mail</button><button class="secondary" id="cancelApplication">Cancelar</button></div></dialog>
+  <p class="hint">Agendamentos salvos neste navegador. O envio é confirmado no Outlook Web.</p>
+  <div class="form-actions"><button class="primary" id="saveApplication">Salvar agendamento</button><button class="secondary" id="sendApplication">Verificar e enviar pelo Outlook</button><button class="secondary" id="cancelApplication">Cancelar</button></div></dialog>
  </div>`],
  turmas:["Turmas e alunos",`<div class="panel" id="turmasPanel"><div class="panel-heading"><div><h3>Turmas e estudantes</h3><p>Consulta de estudantes vinculados às turmas disponíveis no seu perfil.</p></div></div><p class="muted">Carregando dados do Supabase...</p></div>`],
  resultados:["Resultados e notas",`<div class="panel" id="pedagogicalPanel"><div class="panel-heading"><div><h3>Resultados e notas</h3><p>Notas registradas nas aplicações das turmas acessíveis ao seu perfil.</p></div></div><p class="muted">Carregando resultados do Supabase...</p></div>`],
@@ -715,7 +715,7 @@ function renderSelectedDay(){
  const target=$("#selectedDay");if(!target)return;
  if(!selectedCalendarDate){target.innerHTML='<h3>Aplicações do dia</h3><p>Selecione uma data no calendário.</p>';return;}
  const events=agendaEvents().filter(a=>a.data===selectedCalendarDate);
- target.innerHTML=`<h3>${fmtDate(selectedCalendarDate)} · Aplicações</h3>`+(events.length?events.map(a=>`<div class="event-card"><div><b>${safeText(a.turma)}</b><small>${safeText(a.curso)} · ${safeText(a.professor)} · ${safeText(a.horario||'')}</small></div><span class="status ${a.status==='Concluído'?'done':a.status==='Agendado'?'scheduled':'pending'}">${safeText(a.status)}</span>${agendaCanManage()?`<button class="secondary" data-agenda-edit="${safeText(a.id)}">Editar / reenviar</button><button class="secondary" data-agenda-remove="${safeText(a.id)}">Cancelar aplicação</button>`:''}</div>`).join(''):'<p>Nenhuma aplicação cadastrada para esta data.</p>');
+ target.innerHTML=`<h3>${fmtDate(selectedCalendarDate)} · Aplicações</h3>`+(events.length?events.map(a=>`<div class="event-card"><div><b>${safeText(a.turma)}</b><small>${safeText(a.curso)} · ${safeText(a.professor)} · ${safeText(a.horario||'')}</small><small>${a.emailStatus==='aguardando_confirmacao'?'E-mail: aguardando confirmação no Outlook':'E-mail: envio não confirmado'}</small></div><span class="status ${a.status==='Concluído'?'done':a.status==='Agendado'?'scheduled':'pending'}">${safeText(a.status)}</span>${agendaCanManage()?`<button class="secondary" data-agenda-edit="${safeText(a.id)}">Editar / reenviar</button><button class="secondary" data-agenda-remove="${safeText(a.id)}">Cancelar aplicação</button>`:''}</div>`).join(''):'<p>Nenhuma aplicação cadastrada para esta data.</p>');
  target.querySelectorAll('[data-agenda-edit]').forEach(b=>b.onclick=()=>openAgendaForm(selectedCalendarDate,events.find(a=>a.id===b.dataset.agendaEdit)));
  target.querySelectorAll('[data-agenda-remove]').forEach(b=>b.onclick=()=>{if(agendaCanManage()&&confirm('Cancelar este agendamento?')){try{localStorage.setItem(agendaKey(),JSON.stringify(agendaEvents().filter(a=>a.id!==b.dataset.agendaRemove)));renderCalendar();toast('Agendamento cancelado. Nenhum e-mail enviado.')}catch(e){toast('Não foi possível salvar a alteração.')}}});
 }
@@ -732,10 +732,11 @@ async function openAgendaForm(date,event=null){
 function saveAgenda(send){
  if(!agendaCanManage())return;const {t,p}=agendaDetails(),data=$('#appDate').value,horario=$('#appTime').value,subject=$('#appSubject').value.trim(),message=$('#appMessage').value;
  if(!t||!p||!data||!subject||!message.trim()||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(p.email)){toast('Informe data, turma, professor e mensagem válidos.');return;}
- const event={id:agendaEditId||crypto.randomUUID(),turma_id:t.id,turma:t.nome,curso:t.curso_nome,data,horario,professor:p.name,email:p.email,status:$('#appStatus').value,subject,message};
+ if(send&&!window.confirm('Confira o destinatário: '+p.email+'\nAssunto: '+subject+'\n\nSalvar e abrir o Outlook para confirmar o envio?'))return;
+ const event={emailStatus:send?'aguardando_confirmacao':(agendaEvents().find(a=>a.id===agendaEditId)?.emailStatus||'nao_enviado'),id:agendaEditId||crypto.randomUUID(),turma_id:t.id,turma:t.nome,curso:t.curso_nome,data,horario,professor:p.name,email:p.email,status:$('#appStatus').value,subject,message};
  try{localStorage.setItem(agendaKey(),JSON.stringify([...agendaEvents().filter(a=>a.id!==event.id),event]));}catch(e){toast('Não foi possível salvar o agendamento.');return;}
- selectedCalendarDate=data;calendarMonth=new Date(data+'T12:00:00');$('#applicationForm').close();renderCalendar();toast(send?'Agendamento salvo. Confirme o envio no aplicativo de e-mail.':'Agendamento salvo neste navegador.');
- if(send)window.location.href='mailto:'+encodeURIComponent(p.email)+'?subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(message);
+ selectedCalendarDate=data;calendarMonth=new Date(data+'T12:00:00');$('#applicationForm').close();renderCalendar();toast(send?'Agendamento salvo. Confirme o envio no Outlook Web.':'Agendamento salvo neste navegador.');
+ if(send){const url='https://outlook.office.com/mail/deeplink/compose?to='+encodeURIComponent(p.email)+'&subject='+encodeURIComponent(subject)+'&body='+encodeURIComponent(message);window.open(url,'_blank','noopener,noreferrer');}
 }
 function initAgenda(){
  if(!$('#calendarGrid'))return;
