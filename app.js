@@ -541,7 +541,7 @@ function parseCompetencyReport(wb){
  return {curso,avaliacao,periodo,media:num(media,true),acertos:num(acertos),erros:num(erros),cross,items,details,turma:[...turmas][0],matriculas:[...matriculas]};
 }
 function mountCompetencyReport(data,target){
- const host=document.createElement('div');host.className='inline-form';target.append(host);
+ const host=document.createElement('div');host.className='inline-form';target.insertBefore(host,target.querySelector('#pedFilterClass').closest('.inline-form'));
  host.innerHTML=`<h3>Relatório original por competência</h3><label>Aplicação<select data-cr-app><option value="">Selecione a aplicação</option>${data.applications.map(a=>`<option value="${safeText(a.id)}">${safeText(data.turmas.find(t=>t.id===a.turma_id)?.nome)} · ${safeText(data.simulados.find(s=>s.id===a.simulado_id)?.nome)} · ${safeText(dateFmt(a.data_aplicacao))}</option>`).join('')}</select></label>${canPreviewResultImport()?'<button class="secondary" data-cr-open>Importar relatório por competência (Excel)</button><div data-cr-form hidden><label>Matriz<select data-cr-matrix></select></label><label>Arquivo original<input data-cr-file type="file" accept=".xlsx,.xls"></label><p data-cr-preview></p><button class="primary" data-cr-save disabled>Confirmar importação</button></div>':''}<div data-cr-status aria-live="polite"></div><div data-cr-report></div>`;
  const el=s=>host.querySelector(s),app=el('[data-cr-app]'),status=el('[data-cr-status]'),report=el('[data-cr-report]'),file=el('[data-cr-file]'),matrix=el('[data-cr-matrix]'),save=el('[data-cr-save]'),preview=el('[data-cr-preview]');let pending=null,version=0,busy=false;
  const client=saepSession.client;
