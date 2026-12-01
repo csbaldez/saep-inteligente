@@ -410,162 +410,79 @@ function wirePedFilters(data, render){
   cls.addEventListener('change',refresh); stu.addEventListener('change',render); app.addEventListener('change',render);
 }
 
-// SAEP Inteligente 3.6.0
-// Importação de resultados: pré-visualização sem gravação.
-
-function canPreviewResultImport() {
-  const profile = saepSession.profile;
-
-  return ['administrador', 'coordenacao'].includes(profile?.papel)
-    && profile?.ativo !== false;
+// Importação SAEP: notas gerais, confirmação explícita e RPC transacional.
+function canPreviewResultImport(){return ['administrador','coordenacao'].includes(saepSession.profile?.papel)&&saepSession.profile?.ativo!==false;}
+const resultNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[–—−]/g,'-').replace(/\s+/g,' ').trim().toLowerCase();
+function parseSaepSummary(wb){
+  const sheetName=wb.SheetNames.find(n=>resultNorm(n)==='desempenho individual - resumo') || (wb.SheetNames.length===1?wb.SheetNames[0]:null);
+  if(!sheetName)throw new Error('Aba de resumo SAEP não encontrada.');
+  const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{header:1,defval:'',raw:false});
+  const required=['turma','curso','avaliacao','periodo de agendamento','aluno','matricula','desempenho','acertos','erros'];
+  const h=rows.findIndex(r=>required.every(k=>r.map(resultNorm).includes(k)));
+  if(h<0)throw new Error('Cabeçalho SAEP não encontrado.');
+  const cols=rows[h].map(resultNorm), seen=new Set(), records=[];
+  for(const r of rows.slice(h+1)){
+    const get=k=>String(r[cols.indexOf(k)]??'').trim();
+    if(!get('matricula')&&!get('turma')&&!get('aluno'))continue;
+    if(!required.every(k=>get(k)!==''))throw new Error('Linha de estudante incompleta.');
+    const matricula=get('matricula');
+    if(seen.has(matricula))throw new Error('Matrícula repetida no arquivo: '+matricula);
+    seen.add(matricula);
+    const raw=get('desempenho');
+    if(!/^\d+(?:[,.]\d+)?\s*%$/.test(raw))throw new Error('Desempenho deve estar em percentual explícito.');
+    const pontuacao=Number(raw.replace('%','').replace(',','.'));
+    const acertos=Number(get('acertos')), erros=Number(get('erros'));
+    if(!Number.isFinite(pontuacao)||pontuacao<0||pontuacao>100||!Number.isInteger(acertos)||!Number.isInteger(erros)||acertos<0||erros<0||acertos+erros===0||Math.abs(pontuacao-100*acertos/(acertos+erros))>0.011)throw new Error('Nota ou contagem inconsistente: '+matricula);
+    records.push({matricula,pontuacao,acertos,erros,nome:get('aluno'),turma:get('turma'),curso:get('curso'),avaliacao:get('avaliacao'),periodo:get('periodo de agendamento')});
+  }
+  if(!records.length)throw new Error('Nenhum estudante encontrado.');
+  const first=records[0];
+  if(records.some(r=>['turma','curso','avaliacao','periodo'].some(k=>resultNorm(r[k])!==resultNorm(first[k]))||r.acertos+r.erros!==first.acertos+first.erros))throw new Error('O arquivo deve conter uma única turma, avaliação e período, com o mesmo total de questões.');
+  return records;
 }
-
-function resultImportMarkup() {
-  if (!canPreviewResultImport()) return '';
-
-  return `
-    <div class="form-actions">
-      <button type="button" class="secondary"
-        data-open-result-import>
-        ⇧ Importar resultados (Excel/CSV)
-      </button>
-    </div>
-
-    <div class="inline-form hidden" id="resultImportPanel">
-      <h3>Pré-visualizar importação de resultados</h3>
-
-      <p class="hint">
-        Selecione uma planilha para conferência local.
-        Nenhum dado será enviado ao Supabase nesta etapa.
-      </p>
-
-      <label>
-        Arquivo Excel ou CSV
-        <input type="file" id="resultImportFile"
-          accept=".xlsx,.xls,.csv">
-      </label>
-
-      <div id="resultImportPreview" aria-live="polite"></div>
-
-      <div class="form-actions">
-        <button type="button" class="primary" disabled
-          title="Disponível após validação e integração segura">
-          Confirmar importação (em desenvolvimento)
-        </button>
-
-        <button type="button" class="secondary"
-          data-close-result-import>
-          Fechar
-        </button>
-      </div>
-    </div>
-  `;
-}
-
-function wireResultImportPreview() {
-  const panel = document.getElementById('resultImportPanel');
-
-  if (!panel || !canPreviewResultImport()) return;
-
-  const fileInput = panel.querySelector('#resultImportFile');
-  const preview = panel.querySelector('#resultImportPreview');
-
-  panel.parentElement
-    .querySelector('[data-open-result-import]')
-    ?.addEventListener('click', () => {
-      panel.classList.toggle('hidden');
-    });
-
-  panel.querySelector('[data-close-result-import]')
-    ?.addEventListener('click', () => {
-      panel.classList.add('hidden');
-      fileInput.value = '';
-      preview.innerHTML = '';
-    });
-
-  fileInput.addEventListener('change', async () => {
-    const file = fileInput.files?.[0];
-    preview.innerHTML = '';
-
-    if (!file) return;
-
-    try {
-      if (!/\.(xlsx|xls|csv)$/i.test(file.name)) {
-        throw new Error('Selecione um arquivo Excel ou CSV.');
-      }
-
-      if (file.size > 10 * 1024 * 1024) {
-        throw new Error(
-          'Arquivo acima do limite de pré-visualização (10 MB).'
-        );
-      }
-
-      if (!window.XLSX) {
-        throw new Error(
-          'Leitor Excel/CSV não disponível nesta página.'
-        );
-      }
-
-      const wb = /\.csv$/i.test(file.name)
-        ? XLSX.read(await file.text(), { type: 'string' })
-        : XLSX.read(await file.arrayBuffer(), { type: 'array' });
-
-      const sheet = wb.Sheets[wb.SheetNames[0]];
-
-      if (!sheet) {
-        throw new Error('Não foi encontrada uma aba válida.');
-      }
-
-      const rows = XLSX.utils.sheet_to_json(sheet, {
-        defval: '',
-        raw: false
-      });
-
-      const cols = rows.length ? Object.keys(rows[0]) : [];
-
-      const header = cols
-        .map(c => `<th>${safeText(c)}</th>`)
-        .join('');
-
-      const body = rows.slice(0, 8)
-        .map(row => `
-          <tr>
-            ${cols.map(c =>
-              `<td>${safeText(row[c])}</td>`
-            ).join('')}
-          </tr>
-        `).join('');
-
-      preview.innerHTML = `
-        <p>
-          <b>${safeText(file.name)}</b> —
-          ${rows.length} linha(s),
-          ${cols.length} coluna(s).
-        </p>
-
-        ${rows.length ? `
-          <div class="table-wrap">
-            <table>
-              <thead><tr>${header}</tr></thead>
-              <tbody>${body}</tbody>
-            </table>
-          </div>
-        ` : '<p class="muted">A primeira aba está vazia.</p>'}
-
-        <p class="hint">
-          Somente as primeiras 8 linhas são exibidas.
-          Pré-visualização local; nenhuma gravação foi realizada.
-        </p>
-      `;
-
-    } catch (err) {
-      preview.innerHTML = `
-        <p class="muted">
-          ${safeText(err.message || 'Falha ao ler arquivo.')}
-        </p>
-      `;
-    }
-  });
+function resultImportMarkup(){if(!canPreviewResultImport())return '';return `<div class="form-actions"><button type="button" class="secondary" data-open-result-import>⇧ Importar resultados (Excel/CSV)</button></div><div class="inline-form hidden" id="resultImportPanel"><h3>Importar notas gerais SAEP</h3><p class="hint">Confira o relatório original. A gravação ocorre somente após confirmação. Questões e capacidades serão importadas em etapa posterior.</p><label>Arquivo Excel ou CSV<input type="file" id="resultImportFile" accept=".xlsx,.xls,.csv"></label><div id="resultImportPreview" aria-live="polite"></div><div class="form-actions"><button type="button" class="primary" id="confirmResultImport" disabled>Confirmar importação</button><button type="button" class="secondary" data-close-result-import>Fechar</button></div></div>`;}
+function wireResultImportPreview(){
+ const panel=document.getElementById('resultImportPanel');if(!panel||!canPreviewResultImport())return;
+ const fileInput=panel.querySelector('#resultImportFile'),preview=panel.querySelector('#resultImportPreview'),btn=panel.querySelector('#confirmResultImport'),close=panel.querySelector('[data-close-result-import]');
+ let pending=null,version=0,busy=false;
+ panel.parentElement.querySelector('[data-open-result-import]')?.addEventListener('click',()=>{if(!busy)panel.classList.toggle('hidden');});
+ close.onclick=()=>{if(busy)return;version++;pending=null;btn.disabled=true;fileInput.value='';preview.innerHTML='';panel.classList.add('hidden');};
+ fileInput.onchange=async()=>{
+  const token=++version;pending=null;btn.disabled=true;preview.textContent='Validando arquivo e cadastros...';const file=fileInput.files?.[0];if(!file){preview.textContent='';return;}
+  try{
+   if(!/\.(xlsx|xls|csv)$/i.test(file.name)||file.size>10*1024*1024)throw new Error('Selecione Excel ou CSV de até 10 MB.');
+   if(!window.XLSX)throw new Error('Leitor Excel indisponível.');
+   const wb=/\.csv$/i.test(file.name)?XLSX.read(await file.text(),{type:'string'}):XLSX.read(await file.arrayBuffer(),{type:'array'});
+   const records=parseSaepSummary(wb),first=records[0],{client,profile}=saepSession;
+   const turmas=(await getTurmasDoUsuario()).filter(t=>t.unidade_id===profile.unidade_id&&resultNorm(t.nome)===resultNorm(first.turma)&&resultNorm(t.curso_nome)===resultNorm(first.curso));
+   if(turmas.length!==1)throw new Error('Turma/curso inexistente ou ambíguo na sua unidade.');
+   const turma=turmas[0];
+   const [students,sims]=await Promise.all([client.from('alunos').select('id,nome,matricula,unidade_id').eq('turma_id',turma.id).eq('unidade_id',profile.unidade_id),client.from('simulados').select('id,nome').eq('ativo',true)]);
+   if(students.error)throw students.error;if(sims.error)throw sims.error;
+   const sim=(sims.data||[]).filter(x=>resultNorm(x.nome)===resultNorm(first.avaliacao));if(sim.length!==1)throw new Error('Simulado ativo não encontrado ou ambíguo.');
+   for(const r of records){const matches=(students.data||[]).filter(x=>String(x.matricula??'').trim()===r.matricula);if(matches.length!==1)throw new Error('Matrícula não encontrada ou ambígua: '+r.matricula);r.cadastro=matches[0].nome;}
+   if(token!==version||!panel.isConnected)return;
+   const mean=records.reduce((a,r)=>a+r.pontuacao,0)/records.length;
+   const d=first.periodo.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+à\s+\1\/\2\/\3$/);
+   const suggested=d?`${d[3]}-${d[2]}-${d[1]}`:'';
+   pending={turma:turma.id,sim:sim[0].id,records};
+   preview.innerHTML=`<p><b>${safeText(file.name)}</b> — ${records.length} notas validadas por matrícula.</p><p>${safeText(first.curso)} · ${safeText(first.turma)} · ${safeText(first.avaliacao)}</p><p>Média: <b>${safeText(scoreFmt(mean))}%</b> · ${first.acertos+first.erros} questões por estudante.</p><p>Agendamento no relatório: ${safeText(first.periodo)}</p><label>Data efetiva da aplicação<input type="date" id="resultDate" value="${suggested}"></label><label><input type="checkbox" id="resultDateConfirmed"> Confirmo a data efetiva da aplicação e a importação somente das notas gerais.</label><div class="table-wrap"><table><thead><tr><th>Matrícula</th><th>Estudante cadastrado</th><th>Nota (%)</th><th>Acertos</th><th>Erros</th></tr></thead><tbody>${records.map(r=>`<tr><td>${safeText(r.matricula)}</td><td>${safeText(r.cadastro)}</td><td>${safeText(scoreFmt(r.pontuacao))}</td><td>${r.acertos}</td><td>${r.erros}</td></tr>`).join('')}</tbody></table></div><p class="hint">Nenhuma nota gravada. Acertos e erros são apenas exibidos nesta etapa.</p><div id="resultImportStatus" aria-live="polite"></div>`;
+   const date=preview.querySelector('#resultDate'),check=preview.querySelector('#resultDateConfirmed');const update=()=>btn.disabled=!(pending&&date.value&&date.validity.valid&&check.checked&&!busy);date.onchange=()=>{check.checked=false;update();};check.onchange=update;update();
+  }catch(err){if(token===version){pending=null;preview.textContent=err.message||'Falha na validação.';}}
+ };
+ btn.onclick=async()=>{
+  if(!pending||busy||btn.disabled)return;
+  const date=preview.querySelector('#resultDate').value,status=preview.querySelector('#resultImportStatus');
+  if(!preview.querySelector('#resultDateConfirmed').checked||!date)return;
+  busy=true;btn.disabled=true;fileInput.disabled=true;close.disabled=true;btn.textContent='Importando...';let saved=false;
+  try{
+   const {data,error}=await saepSession.client.rpc('saep_importar_resultados',{p_turma_id:pending.turma,p_simulado_id:pending.sim,p_data_aplicacao:date,p_resultados:pending.records.map(({matricula,pontuacao})=>({matricula,pontuacao}))});
+   if(error)throw error;if(!data?.sucesso)throw new Error('Retorno inesperado. Consulte os resultados antes de repetir.');
+   saved=true;pending=null;toast(`${data.total_importados} notas importadas. Média: ${scoreFmt(data.media_turma)}%.`);
+   if(panel.isConnected)await renderPedagogicalView('resultados');
+  }catch(err){status.textContent=(saved?'Notas gravadas; falha na atualização: ':'Importação não confirmada: ')+(err.message||'Erro desconhecido')+'. Consulte os resultados antes de repetir.';}
+  finally{busy=false;fileInput.disabled=false;close.disabled=false;btn.textContent='Confirmar importação';btn.disabled=!pending;}
+ };
 }
 function renderResultsContent(data){
   const target=document.getElementById('pedagogicalPanel'); if(!target)return;
@@ -573,7 +490,7 @@ function renderResultsContent(data){
   const maps=pedMaps(data);
   const draw=()=>{
     const f=getPedFiltered(data);
-    const rows=f.results.map(r=>{const s=maps.student.get(r.aluno_id),a=maps.app.get(r.aplicacao_id),c=maps.comp.get(r.competencia_id);return `<tr><td>${safeText(dateFmt(a?.data_aplicacao))}</td><td>${safeText(maps.turma.get(a?.turma_id)||'—')}</td><td>${safeText(s?.nome||'Estudante não disponível')}</td><td>${safeText(maps.sim.get(a?.simulado_id)||'Simulado')}</td><td>${safeText(c?.codigo||'')} ${safeText(c?.descricao||'Competência não informada')}</td><td>${safeText(scoreFmt(r.pontuacao))}</td></tr>`;}).join('');
+    const rows=f.results.map(r=>{const s=maps.student.get(r.aluno_id),a=maps.app.get(r.aplicacao_id),c=maps.comp.get(r.competencia_id);return `<tr><td>${safeText(dateFmt(a?.data_aplicacao))}</td><td>${safeText(maps.turma.get(a?.turma_id)||'—')}</td><td>${safeText(s?.nome||'Estudante não disponível')}</td><td>${safeText(maps.sim.get(a?.simulado_id)||'Simulado')}</td><td>${safeText(c?.codigo||'')} ${safeText(c?.descricao||(r.competencia_id===null?'Nota geral':'Competência não informada'))}</td><td>${safeText(scoreFmt(r.pontuacao))}</td></tr>`;}).join('');
     const table=rows?`<div class="table-wrap"><table><thead><tr><th>Data</th><th>Turma</th><th>Estudante</th><th>Avaliação</th><th>Competência</th><th>Pontuação</th></tr></thead><tbody>${rows}</tbody></table></div><p class="hint">${f.results.length} registro(s) de resultado. A pontuação é exibida conforme gravada no banco, sem conversão para percentual.</p>`:'<p class="muted">Nenhum resultado encontrado para os filtros selecionados.</p>';
     const heading=target.querySelector('#pedResultsTable'); if(heading)heading.innerHTML=table;
   };
