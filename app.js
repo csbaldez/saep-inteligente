@@ -218,7 +218,7 @@ async function renderTurmasReais(){
   try{
     await fetchData();if(!document.getElementById('turmasPanel'))return;
     root.innerHTML=`<div class="panel-heading"><div><h3>Turmas e alunos</h3><p>Cadastro e consulta de estudantes por curso e turma.</p></div></div>
-      ${manage?`<div class="form-actions"><button class="secondary" id="toggleCourseForm" type="button">＋ Cadastrar curso</button><button class="primary" id="toggleClassForm" type="button">＋ Cadastrar turma</button><button class="secondary" id="toggleStudentForm" type="button">＋ Cadastrar aluno</button><button class="secondary" id="toggleImportStudents" type="button">⇧ Importar Excel</button><button class="secondary" id="exportStudents" type="button">⇩ Exportar alunos</button></div>
+      ${manage?`<div class="form-actions"><button class="secondary" id="toggleCourseForm" type="button">＋ Cadastrar curso</button><button class="primary" id="toggleClassForm" type="button">＋ Cadastrar turma</button><button class="secondary" id="toggleStudentForm" type="button">＋ Cadastrar aluno</button><button class="secondary" id="toggleImportStudents" type="button">⇧ Importar Excel</button><button class="secondary" id="exportStudents" type="button">⇩ Exportar alunos</button><button class="secondary" id="manageClasses" type="button">Gerenciar turmas</button></div><div class="inline-form hidden" id="manageClassesPanel"><h3>Gerenciar turmas</h3><p class="hint">Somente turmas sem alunos, aplicações ou vínculos podem ser excluídas. Encerrar preserva o histórico.</p><label>Situação<select id="manageClassFilter"><option value="all">Todas</option><option value="active">Ativas</option><option value="closed">Encerradas</option></select></label><div id="manageClassRows"></div><button class="secondary" id="closeManageClasses" type="button">Fechar</button></div>
       <div class="inline-form hidden" id="courseForm"><h3>Cadastrar curso</h3><p class="hint">Pesquise um curso já cadastrado antes de criar outro. Cursos novos ficam disponíveis para futuras turmas.</p><div class="form-grid"><label>Pesquisar ou digitar o nome do curso<input id="newCourseName" maxlength="160" list="existingCourseSuggestions" autocomplete="off" placeholder="Ex.: Técnico em ..."><datalist id="existingCourseSuggestions"></datalist></label><label>Unidade<select id="courseUnit"></select></label></div><div id="courseMatchMessage" class="hint"></div><div class="form-actions"><button class="primary" id="saveCourse" type="button">Salvar novo curso</button><button class="secondary" id="cancelCourse" type="button">Cancelar</button></div></div>
       <div class="inline-form hidden" id="classForm"><h3>Nova turma</h3><div class="form-grid"><label>Pesquisar curso existente<input id="classCourseSearch" list="classCourseSuggestions" autocomplete="off" placeholder="Digite para localizar um curso"><datalist id="classCourseSuggestions"></datalist><select id="classCourse" style="display:none" aria-hidden="true" tabindex="-1"></select></label><label>Código / nome da turma<input id="className" maxlength="160" placeholder="Ex.: HT-ELM-01-N-22-13490"></label><label>Unidade<select id="classUnit"></select></label><label>Situação<select id="classActive"><option value="true">Ativa</option><option value="false">Encerrada</option></select></label></div><p class="hint">Os campos turno e datas ainda não existem na tabela turmas. Nenhuma turma existente será modificada.</p><div class="form-actions"><button class="primary" id="saveClass" type="button">Salvar turma</button><button class="secondary" id="cancelClass" type="button">Cancelar</button></div></div>
       <div class="inline-form hidden" id="studentForm"><h3>Novo aluno</h3><div class="form-grid"><label>Curso<select id="studentCourse"></select></label><label>Turma<select id="studentClass"></select></label><label>Nome completo<input id="studentName" maxlength="160"></label><label>Matrícula<input id="studentEnrollment" maxlength="60"></label></div><div class="form-actions"><button class="secondary" id="newClassFromStudent" type="button">＋ Nova turma</button><button class="primary" id="saveStudent" type="button">Salvar aluno</button><button class="secondary" id="cancelStudent" type="button">Cancelar</button></div></div>
@@ -232,6 +232,38 @@ async function renderTurmasReais(){
       const toggle=id=>document.getElementById(id).classList.toggle('hidden');
       document.getElementById('toggleCourseForm').onclick=()=>toggle('courseForm');
       document.getElementById('cancelCourse').onclick=()=>hide('courseForm');
+      const management=document.getElementById('manageClassesPanel'), managementRows=document.getElementById('manageClassRows');
+      let managementBusy=false, managementVersion=0;
+      const countsFor=async id=>Promise.all(['alunos','aplicacoes','professor_turmas'].map(async table=>{const {count,error}=await client.from(table).select('id',{count:'exact',head:true}).eq('turma_id',id);if(error)throw error;if(count==null)throw new Error('Contagem indisponível.');return count;}));
+      const drawManagement=async()=>{
+        const version=++managementVersion;managementRows.textContent='Consultando turmas e vínculos...';
+        try{
+          const {data,error}=await client.from('turmas').select('id,nome,curso_id,unidade_id,ativo').eq('unidade_id',profile.unidade_id).order('nome');if(error)throw error;
+          const all=data||[],filter=document.getElementById('manageClassFilter').value;
+          const rows=await Promise.all(all.filter(t=>filter==='all'||t.ativo===(filter==='active')).map(async t=>({...t,counts:await countsFor(t.id)})));
+          if(!root.isConnected||version!==managementVersion)return;
+          managementRows.innerHTML=rows.map(t=>`<div class="inline-form"><b>${safeText(t.nome)}</b> · ${t.ativo?'Ativa':'Encerrada'}<p>${safeText(cursos.find(c=>c.id===t.curso_id)?.nome||'Curso')} · ${t.counts[0]} aluno(s) · ${t.counts[1]} aplicação(ões) · ${t.counts[2]} vínculo(s)</p><div class="form-actions"><button class="secondary" data-class-action="edit" data-class-id="${safeText(t.id)}">Editar código</button><button class="secondary" data-class-action="status" data-class-id="${safeText(t.id)}">${t.ativo?'Encerrar':'Reativar'}</button><button class="secondary" data-class-action="delete" data-class-id="${safeText(t.id)}" ${t.counts.some(Boolean)?'disabled':''}>${t.counts.some(Boolean)?'Exclusão bloqueada':'Excluir'}</button></div></div>`).join('')||'<p>Nenhuma turma encontrada.</p>';
+          managementRows.querySelectorAll('[data-class-action]').forEach(btn=>btn.onclick=async()=>{
+            if(managementBusy||saepSession.profile!==profile)return;
+            const t=rows.find(x=>x.id===btn.dataset.classId),action=btn.dataset.classAction;if(!t)return;
+            let patch;
+            if(action==='edit'){const input=window.prompt('Novo código da turma:',t.nome);if(input===null)return;const nome=clean(input);if(!nome||nome.length>160){toast('Código inválido.');return;}if(all.some(x=>x.id!==t.id&&norm(x.nome)===norm(nome))){toast('Já existe turma com este código.');return;}patch={nome};}
+            else if(action==='status'){if(!window.confirm(`${t.ativo?'Encerrar':'Reativar'} a turma ${t.nome}?`))return;patch={ativo:!t.ativo};}
+            else if(action==='delete'){if(!window.confirm(`Excluir definitivamente a turma vazia ${t.nome}?`))return;}else return;
+            managementBusy=true;btn.disabled=true;
+            try{
+              if(action==='delete'&&(await countsFor(t.id)).some(Boolean))throw new Error('Turma possui vínculos. Exclusão bloqueada.');
+              const query=action==='delete'?client.from('turmas').delete():client.from('turmas').update(patch);
+              const {data,error}=await query.eq('id',t.id).eq('unidade_id',profile.unidade_id).select('id').single();if(error)throw error;if(!data)throw new Error('Operação não autorizada ou turma inexistente.');
+              previewRows=[];pendingClass=null;document.getElementById('studentImportFile').value='';document.getElementById('studentImportPreview').textContent='';document.getElementById('confirmStudentImport').disabled=true;
+              await fetchData();updateLists();await loadStudents();toast('Turma atualizada com sucesso.');
+            }catch(err){fail(err);}finally{managementBusy=false;if(root.isConnected)await drawManagement();}
+          });
+        }catch(err){if(version===managementVersion)managementRows.textContent='Falha na consulta: '+(err.message||'Erro desconhecido');}
+      };
+      document.getElementById('manageClasses').onclick=()=>{if(managementBusy)return;toggle('manageClassesPanel');if(!management.classList.contains('hidden'))drawManagement();};
+      document.getElementById('closeManageClasses').onclick=()=>{if(!managementBusy)hide('manageClassesPanel');};
+      document.getElementById('manageClassFilter').onchange=()=>{if(!managementBusy)drawManagement();};
       const courseInput=document.getElementById('newCourseName');
       const refreshCourseMatches=()=>{
         const name=clean(courseInput.value),unitId=document.getElementById('courseUnit').value;
