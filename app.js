@@ -131,6 +131,31 @@ async function loadDashboardTurmas(){
  for(const el of [course,cls,sim,from,to])el.onchange=draw;$('#dashRefresh').onclick=loadDashboardTurmas;draw();
  }catch(e){if(!live())return;renderDashboard();notice.textContent='Falha ao consultar dados: '+(e.message||'Erro desconhecido');$('#dashRefresh').onclick=loadDashboardTurmas;const pill=$('#dataModePill');if(pill)pill.textContent='FALHA NA CONSULTA';}
 }
+// Leitor cadastral compartilhável: não grava notas nem respostas.
+function parseSaepRoster(wb){
+ const clean=v=>String(v??'').trim(),norm=v=>clean(v).normalize('NFD').replace(/[\u0300-\u036f]/g,'').toLowerCase().replace(/[^a-z0-9]/g,'');
+ const aliases={matricula:['matricula'],nome:['nomedoestudante','nome','aluno'],curso:['curso'],turma:['turma'],unidade:['unidade','escola']};
+ for(const sheet of wb.SheetNames){
+  const grid=XLSX.utils.sheet_to_json(wb.Sheets[sheet],{header:1,defval:'',raw:false});
+  for(let h=0;h<Math.min(grid.length,100);h++){
+   const heads=grid[h].map(norm),cols=Object.fromEntries(Object.entries(aliases).map(([k,a])=>[k,heads.findIndex(v=>a.includes(v))]));
+   if(Object.values(cols).some(i=>i<0))continue;
+   const report=heads.includes('identificador')&&heads.includes('escola');const seen=new Map();let repeated=0;
+   for(let i=h+1;i<grid.length;i++){
+    const r=Object.fromEntries(Object.entries(cols).map(([k,c])=>[k,clean(grid[i][c])]));
+    if(!Object.values(r).some(Boolean))continue;
+    if(Object.values(r).some(v=>!v))throw new Error('Campos cadastrais incompletos na linha '+(i+1)+' da aba '+sheet+'.');
+    const id=norm(r.matricula);if(!id)throw new Error('Matrícula inválida na linha '+(i+1));
+    if(seen.has(id)){const old=seen.get(id);if(!report||Object.keys(r).some(k=>norm(r[k])!==norm(old[k])))throw new Error('Matrícula repetida ou divergente na linha '+(i+1));repeated++;continue;}
+    seen.set(id,r);
+   }
+   const rows=[...seen.values()];if(!rows.length)continue;
+   if(rows.some(r=>['curso','turma','unidade'].some(k=>norm(r[k])!==norm(rows[0][k]))))throw new Error('Importe uma única turma por arquivo.');
+   return {rows,sheet,repeated};
+  }
+ }
+ throw new Error('Nenhuma aba contém Matrícula, Aluno/Nome do estudante, Curso, Turma e Escola/Unidade.');
+}
 // Cadastro de turmas e alunos - importacao de cinco colunas (sem notas).
 async function renderTurmasReais(){
   const root=document.getElementById('turmasPanel'); if(!root)return;
@@ -197,7 +222,7 @@ async function renderTurmasReais(){
       <div class="inline-form hidden" id="courseForm"><h3>Cadastrar curso</h3><p class="hint">Pesquise um curso já cadastrado antes de criar outro. Cursos novos ficam disponíveis para futuras turmas.</p><div class="form-grid"><label>Pesquisar ou digitar o nome do curso<input id="newCourseName" maxlength="160" list="existingCourseSuggestions" autocomplete="off" placeholder="Ex.: Técnico em ..."><datalist id="existingCourseSuggestions"></datalist></label><label>Unidade<select id="courseUnit"></select></label></div><div id="courseMatchMessage" class="hint"></div><div class="form-actions"><button class="primary" id="saveCourse" type="button">Salvar novo curso</button><button class="secondary" id="cancelCourse" type="button">Cancelar</button></div></div>
       <div class="inline-form hidden" id="classForm"><h3>Nova turma</h3><div class="form-grid"><label>Pesquisar curso existente<input id="classCourseSearch" list="classCourseSuggestions" autocomplete="off" placeholder="Digite para localizar um curso"><datalist id="classCourseSuggestions"></datalist><select id="classCourse" style="display:none" aria-hidden="true" tabindex="-1"></select></label><label>Código / nome da turma<input id="className" maxlength="160" placeholder="Ex.: HT-ELM-01-N-22-13490"></label><label>Unidade<select id="classUnit"></select></label><label>Situação<select id="classActive"><option value="true">Ativa</option><option value="false">Encerrada</option></select></label></div><p class="hint">Os campos turno e datas ainda não existem na tabela turmas. Nenhuma turma existente será modificada.</p><div class="form-actions"><button class="primary" id="saveClass" type="button">Salvar turma</button><button class="secondary" id="cancelClass" type="button">Cancelar</button></div></div>
       <div class="inline-form hidden" id="studentForm"><h3>Novo aluno</h3><div class="form-grid"><label>Curso<select id="studentCourse"></select></label><label>Turma<select id="studentClass"></select></label><label>Nome completo<input id="studentName" maxlength="160"></label><label>Matrícula<input id="studentEnrollment" maxlength="60"></label></div><div class="form-actions"><button class="secondary" id="newClassFromStudent" type="button">＋ Nova turma</button><button class="primary" id="saveStudent" type="button">Salvar aluno</button><button class="secondary" id="cancelStudent" type="button">Cancelar</button></div></div>
-      <div class="inline-form hidden" id="importStudentsForm"><h3>Importar cadastro de alunos</h3><p class="hint">Modelo: Matrícula | Nome do estudante | Curso | Turma | Unidade. A turma será identificada pelo arquivo. Caso não exista, será necessário cadastrá-la antes de confirmar a importação. Não importa notas.</p><label>Arquivo Excel ou CSV<input id="studentImportFile" type="file" accept=".xlsx,.xls,.csv"></label><div id="studentImportPreview"></div><div class="form-actions"><button class="primary" id="confirmStudentImport" type="button" disabled>Confirmar importação</button><button class="secondary" id="cancelStudentImport" type="button">Cancelar</button></div></div>`:''}
+      <div class="inline-form hidden" id="importStudentsForm"><h3>Importar cadastro de alunos</h3><p class="hint">Aceita o modelo de cinco colunas ou o relatório original de desempenho individual SAEP. Confirme a unidade e a turma antes de gravar. Não importa notas.</p><label>Arquivo Excel ou CSV<input id="studentImportFile" type="file" accept=".xlsx,.xls,.csv"></label><div id="studentImportPreview"></div><div class="form-actions"><button class="primary" id="confirmStudentImport" type="button" disabled>Confirmar importação</button><button class="secondary" id="cancelStudentImport" type="button">Cancelar</button></div></div>`:''}
       <div class="inline-form"><label>Filtrar por turma<select id="filterStudentClass"></select></label></div><div id="studentsTable"></div>
       ${manage?`<div class="inline-form hidden" id="studentEditForm"><h3>Editar aluno</h3><input type="hidden" id="editStudentId"><div class="form-grid"><label>Nome<input id="editStudentName"></label><label>Matrícula<input id="editStudentEnrollment"></label><label>Situação<select id="editStudentStatus"><option value="true">Ativo</option><option value="false">Inativo</option></select></label></div><div class="form-actions"><button class="primary" id="updateStudent" type="button">Salvar alterações</button><button class="secondary" id="cancelEditStudent" type="button">Cancelar</button></div></div>`:''}`;
     updateLists();document.getElementById('filterStudentClass').addEventListener('change',loadStudents);
@@ -270,49 +295,48 @@ async function renderTurmasReais(){
         const btn=document.getElementById('updateStudent');btn.disabled=true;
         try{const id=document.getElementById('editStudentId').value;const nome=clean(document.getElementById('editStudentName').value);if(!nome)throw new Error('Informe o nome.');const {error}=await client.from('alunos').update({nome,matricula:clean(document.getElementById('editStudentEnrollment').value)||null,ativo:document.getElementById('editStudentStatus').value==='true'}).eq('id',id);if(error)throw error;hide('studentEditForm');await loadStudents();toast('Aluno atualizado.');}catch(err){fail(err);}finally{btn.disabled=false;}
       };
-      const resolveRow=(r)=>{
-        const course=cursos.filter(c=>norm(c.nome)===norm(r.curso));
-        const unit=unidades.filter(u=>norm(u.nome)===norm(r.unidade));
-        if(course.length!==1)throw new Error(`Curso não encontrado ou ambíguo: ${r.curso}`);
-        if(unit.length!==1)throw new Error(`Unidade não encontrada ou ambígua: ${r.unidade}`);
-        if(profile.papel==='coordenacao'&&unit[0].id!==profile.unidade_id)throw new Error('A planilha contém unidade fora do seu perfil.');
-        if(course[0].unidade_id&&course[0].unidade_id!==unit[0].id)throw new Error('Curso e unidade não correspondem.');
-        return {course:course[0],unit:unit[0]};
-      };
       const importBtn=document.getElementById('confirmStudentImport');
-      document.getElementById('studentImportFile').onchange=async e=>{
-        previewRows=[];pendingClass=null;importBtn.disabled=true;
-        const target=document.getElementById('studentImportPreview');target.innerHTML='';const file=e.target.files?.[0];if(!file)return;
+      let importVersion=0, importBusy=false;
+      const fileInput=document.getElementById('studentImportFile');
+      const target=document.getElementById('studentImportPreview');
+      const cancelImport=document.getElementById('cancelStudentImport');
+      cancelImport.onclick=()=>{if(importBusy)return;importVersion++;hide('importStudentsForm');previewRows=[];pendingClass=null;target.innerHTML='';fileInput.value='';importBtn.disabled=true;};
+      fileInput.onchange=async()=>{
+        const token=++importVersion;previewRows=[];pendingClass=null;importBtn.disabled=true;
+        target.innerHTML='';const file=fileInput.files?.[0];if(!file)return;
         try{
           if(!/\.(xlsx|xls|csv)$/i.test(file.name)||file.size>10*1024*1024)throw new Error('Use Excel ou CSV de até 10 MB.');
           if(!window.XLSX)throw new Error('Biblioteca XLSX não carregada.');
           const wb=/\.csv$/i.test(file.name)?XLSX.read(await file.text(),{type:'string'}):XLSX.read(await file.arrayBuffer(),{type:'array'});
-          const sheet=wb.Sheets[wb.SheetNames[0]];if(!sheet)throw new Error('Planilha sem aba válida.');
-          const raw=XLSX.utils.sheet_to_json(sheet,{defval:'',raw:false});if(!raw.length)throw new Error('Planilha vazia.');
-          const keys=Object.keys(raw[0]);const key=aliases=>keys.find(k=>aliases.includes(norm(k)));
-          const k={mat:key(['matricula']),nome:key(['nomedoestudante','nome','aluno']),curso:key(['curso']),turma:key(['turma']),unidade:key(['unidade'])};
-          if(Object.values(k).some(x=>!x))throw new Error('Cabeçalhos obrigatórios: Matrícula, Nome do estudante, Curso, Turma, Unidade.');
-          const rows=raw.map((x,i)=>({linha:i+2,matricula:clean(x[k.mat]),nome:clean(x[k.nome]),curso:clean(x[k.curso]),turma:clean(x[k.turma]),unidade:clean(x[k.unidade])}));
-          if(rows.some(r=>!r.matricula||!r.nome||!r.curso||!r.turma||!r.unidade))throw new Error('Há linhas com campos obrigatórios vazios.');
-          const groups=new Set(rows.map(r=>[norm(r.curso),norm(r.turma),norm(r.unidade)].join('|')));
-          if(groups.size!==1)throw new Error('Importe uma turma por arquivo. Separe os estudantes de outras turmas em outra planilha.');
-          const seen=new Set();for(const r of rows){const id=norm(r.matricula);if(seen.has(id))throw new Error(`Matrícula repetida na planilha: ${r.matricula}`);seen.add(id);}
-          const {course,unit}=resolveRow(rows[0]);
-          const matches=turmas.filter(t=>norm(t.nome)===norm(rows[0].turma)&&t.curso_id===course.id&&t.unidade_id===unit.id);
-          if(matches.length>1)throw new Error('Mais de uma turma corresponde ao arquivo.');
-          pendingClass={course,unit,nome:rows[0].turma,turma:matches[0]||null};
-          previewRows=rows;
-          target.innerHTML=`<p><b>${rows.length} aluno(s)</b> • Curso: ${safeText(rows[0].curso)} • Turma: ${safeText(rows[0].turma)} • Unidade: ${safeText(rows[0].unidade)}</p>${!pendingClass.turma?'<p class="hint"><b>Turma ainda não cadastrada.</b> Ao confirmar, o sistema solicitará autorização para criar a turma antes dos alunos.</p>':'<p class="hint">Turma já cadastrada. Matrículas existentes serão ignoradas.</p>'}<div class="table-wrap"><table><thead><tr><th>Matrícula</th><th>Nome do estudante</th><th>Curso</th><th>Turma</th><th>Unidade</th></tr></thead><tbody>${rows.slice(0,30).map(r=>`<tr><td>${safeText(r.matricula)}</td><td>${safeText(r.nome)}</td><td>${safeText(r.curso)}</td><td>${safeText(r.turma)}</td><td>${safeText(r.unidade)}</td></tr>`).join('')}</tbody></table></div><p class="hint">Prévia das primeiras ${Math.min(rows.length,30)} linhas. Nenhum dado gravado.</p>`;
-          importBtn.disabled=false;
-        }catch(err){target.innerHTML=`<p class="muted">${safeText(err.message)}</p>`;}
+          if(token!==importVersion||!root.isConnected)return;
+          const parsed=parseSaepRoster(wb);const rows=parsed.rows,first=rows[0];
+          const allowed=unidades.filter(u=>u.ativo!==false&&u.id===profile.unidade_id);
+          target.innerHTML=`<p><b>${rows.length} aluno(s)</b> · Aba: ${safeText(parsed.sheet)} · ${parsed.repeated} registro(s) repetido(s) consolidado(s).</p><p>Curso: ${safeText(first.curso)} · Turma: ${safeText(first.turma)} · Escola/unidade no arquivo: ${safeText(first.unidade)}</p><label>Confirme a unidade de destino<select id="importDestinationUnit">${options(allowed,'Selecione a unidade')}</select></label><div id="importResolved"></div>`;
+          const unitSelect=target.querySelector('#importDestinationUnit'),detail=target.querySelector('#importResolved');
+          const resolve=()=>{
+            pendingClass=null;previewRows=[];importBtn.disabled=true;detail.innerHTML='';
+            try{
+              const unit=allowed.find(u=>u.id===unitSelect.value);if(!unit)return;
+              const courses=cursos.filter(c=>c.ativo!==false&&c.unidade_id===unit.id&&norm(c.nome)===norm(first.curso));
+              if(courses.length!==1)throw new Error('Cadastre ou confira o curso na unidade selecionada: '+first.curso);
+              const course=courses[0];const matches=turmas.filter(t=>norm(t.nome)===norm(first.turma)&&t.unidade_id===unit.id);
+              if(matches.length>1||matches.some(t=>t.curso_id!==course.id))throw new Error('Código de turma ambíguo ou associado a outro curso.');
+              pendingClass={course,unit,nome:first.turma,turma:matches[0]||null};previewRows=rows;
+              detail.innerHTML=`<p class="hint">${matches.length?'Turma existente. Matrículas já cadastradas serão ignoradas.':'Nova turma: será solicitada confirmação para criá-la.'}</p><div class="table-wrap"><table><thead><tr><th>Matrícula</th><th>Nome do estudante</th></tr></thead><tbody>${rows.slice(0,30).map(r=>`<tr><td>${safeText(r.matricula)}</td><td>${safeText(r.nome)}</td></tr>`).join('')}</tbody></table></div><p class="hint">Prévia de ${Math.min(rows.length,30)} estudante(s). Nenhuma nota será importada.</p>`;
+              importBtn.disabled=false;
+            }catch(err){detail.textContent=err.message;}
+          };
+          unitSelect.onchange=resolve;
+          const exact=allowed.find(u=>norm(u.nome)===norm(first.unidade));if(exact){unitSelect.value=exact.id;resolve();}
+        }catch(err){if(token===importVersion)target.textContent=err.message;}
       };
       importBtn.onclick=async()=>{
-        if(!previewRows.length||!pendingClass)return;
+        if(importBusy||!previewRows.length||!pendingClass)return;
         if(!pendingClass.turma&&!window.confirm(`A turma ${pendingClass.nome} não existe. Deseja cadastrá-la e importar os alunos?`))return;
-        importBtn.disabled=true;importBtn.textContent='Importando...';
+        importBusy=true;fileInput.disabled=true;cancelImport.disabled=true;const unitControl=target.querySelector('#importDestinationUnit');if(unitControl)unitControl.disabled=true;importBtn.disabled=true;importBtn.textContent='Importando...';
         try{
           let turmaId=pendingClass.turma?.id;
-          if(!turmaId)turmaId=await createClass(pendingClass.course.id,pendingClass.nome,pendingClass.unit.id,true);
+          if(!turmaId){turmaId=await createClass(pendingClass.course.id,pendingClass.nome,pendingClass.unit.id,true);pendingClass.turma={id:turmaId};}
           const {data:existing,error:checkError}=await client.from('alunos').select('matricula').eq('turma_id',turmaId);if(checkError)throw checkError;
           const known=new Set((existing||[]).map(a=>norm(a.matricula)).filter(Boolean));
           const fresh=previewRows.filter(r=>!known.has(norm(r.matricula)));
@@ -326,7 +350,7 @@ async function renderTurmasReais(){
           document.getElementById('studentImportPreview').innerHTML=`<p><b>Importação concluída:</b> ${count} novo(s) aluno(s), ${previewRows.length-count} matrícula(s) já existente(s).</p>`;
           previewRows=[];pendingClass=null;document.getElementById('studentImportFile').value='';toast(`${count} aluno(s) importado(s).`);
         }catch(err){fail(err);document.getElementById('studentImportPreview').insertAdjacentHTML('beforeend',`<p class="muted">${safeText(err.message)}. Confira os cadastros antes de repetir.</p>`);}
-        finally{importBtn.textContent='Confirmar importação';importBtn.disabled=!previewRows.length;}
+        finally{importBusy=false;fileInput.disabled=false;cancelImport.disabled=false;if(unitControl)unitControl.disabled=false;importBtn.textContent='Confirmar importação';importBtn.disabled=!previewRows.length;}
       };
       document.getElementById('exportStudents').onclick=async()=>{
         try{
