@@ -484,26 +484,25 @@ function wirePedFilters(data, render){
 function canPreviewResultImport(){return ['administrador','coordenacao'].includes(saepSession.profile?.papel)&&saepSession.profile?.ativo!==false;}
 const resultNorm=v=>String(v??'').normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/[–—−]/g,'-').replace(/\s+/g,' ').trim().toLowerCase();
 function parseSaepSummary(wb){
-  const sheetName=wb.SheetNames.find(n=>resultNorm(n)==='desempenho individual - resumo') || (wb.SheetNames.length===1?wb.SheetNames[0]:null);
-  if(!sheetName)throw new Error('Aba de resumo SAEP não encontrada.');
-  const rows=XLSX.utils.sheet_to_json(wb.Sheets[sheetName],{header:1,defval:'',raw:false});
   const required=['turma','curso','avaliacao','periodo de agendamento','aluno','matricula','desempenho','acertos','erros'];
-  const h=rows.findIndex(r=>required.every(k=>r.map(resultNorm).includes(k)));
-  if(h<0)throw new Error('Cabeçalho SAEP não encontrado.');
-  const cols=rows[h].map(resultNorm), seen=new Set(), records=[];
+  const candidates=wb.SheetNames.map(name=>{const rows=XLSX.utils.sheet_to_json(wb.Sheets[name],{header:1,defval:'',raw:false});return {name,rows,h:rows.findIndex(r=>required.every(k=>r.map(resultNorm).includes(k)))};}).filter(x=>x.h>=0);
+  const selected=candidates.find(x=>resultNorm(x.name)==='desempenho individual - resumo')||candidates.find(x=>resultNorm(x.name)==='desemp. ind. por registro')||candidates[0];
+  if(!selected)throw new Error('Cabeçalho SAEP não encontrado em nenhuma aba.');
+  const {rows,h}=selected;
+  const cols=rows[h].map(resultNorm), seen=new Map(), records=[];
   for(const r of rows.slice(h+1)){
     const get=k=>String(r[cols.indexOf(k)]??'').trim();
     if(!get('matricula')&&!get('turma')&&!get('aluno'))continue;
     if(!required.every(k=>get(k)!==''))throw new Error('Linha de estudante incompleta.');
     const matricula=get('matricula');
-    if(seen.has(matricula))throw new Error('Matrícula repetida no arquivo: '+matricula);
-    seen.add(matricula);
     const raw=get('desempenho');
     if(!/^\d+(?:[,.]\d+)?\s*%$/.test(raw))throw new Error('Desempenho deve estar em percentual explícito.');
     const pontuacao=Number(raw.replace('%','').replace(',','.'));
     const acertos=Number(get('acertos')), erros=Number(get('erros'));
     if(!Number.isFinite(pontuacao)||pontuacao<0||pontuacao>100||!Number.isInteger(acertos)||!Number.isInteger(erros)||acertos<0||erros<0||acertos+erros===0||Math.abs(pontuacao-100*acertos/(acertos+erros))>0.011)throw new Error('Nota ou contagem inconsistente: '+matricula);
-    records.push({matricula,pontuacao,acertos,erros,nome:get('aluno'),turma:get('turma'),curso:get('curso'),avaliacao:get('avaliacao'),periodo:get('periodo de agendamento')});
+    const record={matricula,pontuacao,acertos,erros,nome:get('aluno'),turma:get('turma'),curso:get('curso'),avaliacao:get('avaliacao'),periodo:get('periodo de agendamento')};
+    if(seen.has(matricula)){if(!cols.includes('identificador')||JSON.stringify(seen.get(matricula))!==JSON.stringify(record))throw new Error('Registros repetidos ou divergentes: '+matricula);continue;}
+    seen.set(matricula,record);records.push(record);
   }
   if(!records.length)throw new Error('Nenhum estudante encontrado.');
   const first=records[0];
@@ -527,26 +526,30 @@ function wireResultImportPreview(){
    const turmas=(await getTurmasDoUsuario()).filter(t=>t.unidade_id===profile.unidade_id&&resultNorm(t.nome)===resultNorm(first.turma)&&resultNorm(t.curso_nome)===resultNorm(first.curso));
    if(turmas.length!==1)throw new Error('Turma/curso inexistente ou ambíguo na sua unidade.');
    const turma=turmas[0];
-   const [students,sims]=await Promise.all([client.from('alunos').select('id,nome,matricula,unidade_id').eq('turma_id',turma.id).eq('unidade_id',profile.unidade_id),client.from('simulados').select('id,nome').eq('ativo',true)]);
+   const [students,sims]=await Promise.all([client.from('alunos').select('id,nome,matricula,unidade_id').eq('turma_id',turma.id).eq('unidade_id',profile.unidade_id),client.from('simulados').select('id,nome,matriz_id').eq('ativo',true)]);
    if(students.error)throw students.error;if(sims.error)throw sims.error;
-   const sim=(sims.data||[]).filter(x=>resultNorm(x.nome)===resultNorm(first.avaliacao));if(sim.length!==1)throw new Error('Simulado ativo não encontrado ou ambíguo.');
+   const [apps,mats]=await Promise.all([client.from('aplicacoes').select('id,simulado_id,data_aplicacao,status').eq('turma_id',turma.id),client.from('matrizes').select('id').eq('curso_id',turma.curso_id)]);
+   if(apps.error)throw apps.error;if(mats.error)throw mats.error;
+   const eligible=(apps.data||[]).filter(a=>['aplicada','concluida'].includes(a.status)&&a.data_aplicacao<=new Date().toLocaleDateString('sv-SE',{timeZone:'America/Sao_Paulo'})).map(a=>({...a,sim:(sims.data||[]).find(x=>x.id===a.simulado_id&&(mats.data||[]).some(m=>m.id===x.matriz_id))})).filter(a=>a.sim); 
    for(const r of records){const matches=(students.data||[]).filter(x=>String(x.matricula??'').trim()===r.matricula);if(matches.length!==1)throw new Error('Matrícula não encontrada ou ambígua: '+r.matricula);r.cadastro=matches[0].nome;}
    if(token!==version||!panel.isConnected)return;
    const mean=records.reduce((a,r)=>a+r.pontuacao,0)/records.length;
    const d=first.periodo.match(/^(\d{2})\/(\d{2})\/(\d{4})\s+à\s+\1\/\2\/\3$/);
    const suggested=d?`${d[3]}-${d[2]}-${d[1]}`:'';
-   pending={turma:turma.id,sim:sim[0].id,records};
-   preview.innerHTML=`<p><b>${safeText(file.name)}</b> — ${records.length} notas validadas por matrícula.</p><p>${safeText(first.curso)} · ${safeText(first.turma)} · ${safeText(first.avaliacao)}</p><p>Média: <b>${safeText(scoreFmt(mean))}%</b> · ${first.acertos+first.erros} questões por estudante.</p><p>Agendamento no relatório: ${safeText(first.periodo)}</p><label>Data efetiva da aplicação<input type="date" id="resultDate" value="${suggested}"></label><label><input type="checkbox" id="resultDateConfirmed"> Confirmo a data efetiva da aplicação e a importação somente das notas gerais.</label><div class="table-wrap"><table><thead><tr><th>Matrícula</th><th>Estudante cadastrado</th><th>Nota (%)</th><th>Acertos</th><th>Erros</th></tr></thead><tbody>${records.map(r=>`<tr><td>${safeText(r.matricula)}</td><td>${safeText(r.cadastro)}</td><td>${safeText(scoreFmt(r.pontuacao))}</td><td>${r.acertos}</td><td>${r.erros}</td></tr>`).join('')}</tbody></table></div><p class="hint">Nenhuma nota gravada. Acertos e erros são apenas exibidos nesta etapa.</p><div id="resultImportStatus" aria-live="polite"></div>`;
-   const date=preview.querySelector('#resultDate'),check=preview.querySelector('#resultDateConfirmed');const update=()=>btn.disabled=!(pending&&date.value&&date.validity.valid&&check.checked&&!busy);date.onchange=()=>{check.checked=false;update();};check.onchange=update;update();
+   pending={turma:turma.id,records,eligible,suggested};
+   preview.innerHTML=`<p><b>${safeText(file.name)}</b> — ${records.length} notas validadas por matrícula.</p><p>${safeText(first.curso)} · ${safeText(first.turma)} · ${safeText(first.avaliacao)}</p><p>Média: <b>${safeText(scoreFmt(mean))}%</b> · ${first.acertos+first.erros} questões por estudante.</p><p>Agendamento no relatório: ${safeText(first.periodo)}</p><p class="hint">Selecione uma aplicação histórica correspondente. Se não existir, cadastre-a na Agenda como Aplicado, na data real do relatório. Não utilize um agendamento futuro.</p><label>Aplicação cadastrada<select id="resultApplication"><option value="">Selecione</option>${eligible.filter(a=>!suggested||a.data_aplicacao===suggested).map(a=>`<option value="${safeText(a.id)}">${safeText(a.sim.nome)} · ${safeText(dateFmt(a.data_aplicacao))}</option>`).join('')}</select></label><label>Data efetiva da aplicação<input type="date" id="resultDate" value="${suggested}" readonly></label><label><input type="checkbox" id="resultDateConfirmed"> Confirmo a data efetiva da aplicação e a importação somente das notas gerais.</label><div class="table-wrap"><table><thead><tr><th>Matrícula</th><th>Estudante cadastrado</th><th>Nota (%)</th><th>Acertos</th><th>Erros</th></tr></thead><tbody>${records.map(r=>`<tr><td>${safeText(r.matricula)}</td><td>${safeText(r.cadastro)}</td><td>${safeText(scoreFmt(r.pontuacao))}</td><td>${r.acertos}</td><td>${r.erros}</td></tr>`).join('')}</tbody></table></div><p class="hint">Nenhuma nota gravada. Acertos e erros são apenas exibidos nesta etapa.</p><div id="resultImportStatus" aria-live="polite"></div>`;
+   const date=preview.querySelector('#resultDate'),check=preview.querySelector('#resultDateConfirmed');const select=preview.querySelector('#resultApplication');const update=()=>btn.disabled=!(pending&&select.value&&date.value&&date.validity.valid&&check.checked&&!busy);select.onchange=()=>{date.value=eligible.find(a=>a.id===select.value)?.data_aplicacao||suggested;check.checked=false;update();};check.onchange=update;update();
   }catch(err){if(token===version){pending=null;preview.textContent=err.message||'Falha na validação.';}}
  };
  btn.onclick=async()=>{
   if(!pending||busy||btn.disabled)return;
   const date=preview.querySelector('#resultDate').value,status=preview.querySelector('#resultImportStatus');
-  if(!preview.querySelector('#resultDateConfirmed').checked||!date)return;
+  const chosen=pending.eligible.find(a=>a.id===preview.querySelector('#resultApplication').value);
+  if(!preview.querySelector('#resultDateConfirmed').checked||!date||!chosen||chosen.data_aplicacao!==date||(pending.suggested&&pending.suggested!==date))return;
   busy=true;btn.disabled=true;fileInput.disabled=true;close.disabled=true;btn.textContent='Importando...';let saved=false;
   try{
-   const {data,error}=await saepSession.client.rpc('saep_importar_resultados',{p_turma_id:pending.turma,p_simulado_id:pending.sim,p_data_aplicacao:date,p_resultados:pending.records.map(({matricula,pontuacao})=>({matricula,pontuacao}))});
+   const verify=await saepSession.client.from('aplicacoes').select('id,status').eq('turma_id',pending.turma).eq('simulado_id',chosen.simulado_id).eq('data_aplicacao',date);if(verify.error)throw verify.error;if(verify.data?.length!==1||verify.data[0].id!==chosen.id||!['aplicada','concluida'].includes(verify.data[0].status))throw new Error('Aplicação alterada ou ambígua. Recarregue o arquivo.');
+   const {data,error}=await saepSession.client.rpc('saep_importar_resultados',{p_turma_id:pending.turma,p_simulado_id:chosen.simulado_id,p_data_aplicacao:date,p_resultados:pending.records.map(({matricula,pontuacao})=>({matricula,pontuacao}))});
    if(error)throw error;if(!data?.sucesso)throw new Error('Retorno inesperado. Consulte os resultados antes de repetir.');
    saved=true;pending=null;toast(`${data.total_importados} notas importadas. Média: ${scoreFmt(data.media_turma)}%.`);
    if(panel.isConnected)await renderPedagogicalView('resultados');
