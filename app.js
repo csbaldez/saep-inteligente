@@ -1,28 +1,14 @@
-// SAEP Inteligente - protótipo de interface. Dados fictícios para demonstração.
-const demo = {
-  applications:[
-    {turma:"Técnico em Manutenção de Máquinas Industriais",curso:"Técnico em Manutenção",data:"2026-11-12",professor:"João Mendes",status:"Concluído",media:76},
-    {turma:"Técnico em Eletromecânica - Noite",curso:"Técnico em Eletromecânica",data:"2026-11-16",professor:"Maria Souza",status:"Agendado",media:0},
-    {turma:"Aprendizagem em Manutenção Eletromecânica",curso:"Aprendizagem Industrial",data:"2026-11-19",professor:"Carlos Lima",status:"Pendente",media:0},
-    {turma:"Técnico em Eletromecânica - Manhã",curso:"Técnico em Eletromecânica",data:"2026-11-24",professor:"Maria Souza",status:"Agendado",media:0}
-  ],
-  evolution:[{label:"Simulado 1",value:58},{label:"Simulado 2",value:64},{label:"Simulado 3",value:69},{label:"Simulado 4",value:76}],
-  attention:["1 aplicação aguardando confirmação do professor.","2 competências apresentam desempenho abaixo da meta de referência.","A importação de resultados ainda não foi realizada nesta demonstração."]
-};
 let importedRows=[];
 const $=s=>document.querySelector(s);
 const fmtDate=s=>new Date(s+"T12:00:00").toLocaleDateString("pt-BR");
 function toast(msg){const t=$("#toast");t.textContent=msg;t.classList.add("show");setTimeout(()=>t.classList.remove("show"),2800)}
 function metric(label,value,sub,icon){return `<div class="metric"><div class="metric-top"><span>${label}</span><span class="metric-icon">${icon}</span></div><strong>${value}</strong><small>${sub}</small></div>`}
 function renderDashboard(){
- const apps=demo.applications,done=apps.filter(a=>a.status==="Concluído").length,pending=apps.filter(a=>a.status==="Pendente").length;
- $("#metrics").innerHTML=metric("Turmas monitoradas","12","Cursos técnicos e aprendizagem","▤")+metric("Estudantes","186","Estudantes vinculados às turmas","♙")+metric("Aplicações realizadas",done,"De "+apps.length+" aplicações cadastradas","✓")+metric("Média institucional","76%","Último resultado demonstrativo","↗");
- $("#evolutionChart").innerHTML=demo.evolution.map(x=>`<div class="chart-col"><div class="bar" style="height:${x.value}%"><b>${x.value}%</b></div><small>${x.label}</small></div>`).join("");
- $("#statusSummary").innerHTML=[["Concluídas",done,"#159b78"],["Agendadas",apps.filter(a=>a.status==="Agendado").length,"#3978b8"],["Pendentes",pending,"#e99a3e"]].map(([n,v,c])=>`<div class="status-row"><span>${n}</span><div class="track"><div class="fill" style="width:${v/apps.length*100}%;background:${c}"></div></div><b>${v}</b></div>`).join("");
- const oldRows=$("#upcomingRows"); if(oldRows) oldRows.innerHTML=apps.map(a=>`<tr><td>${a.turma}</td><td>${a.curso}</td><td>${fmtDate(a.data)}</td><td>${a.professor}</td><td><span class="status ${a.status==="Concluído"?"done":a.status==="Agendado"?"scheduled":"pending"}">${a.status}</span></td></tr>`).join("");
- $("#attentionList").innerHTML=demo.attention.map(x=>`<div class="attention"><i></i><span>${x}</span></div>`).join("");
- $("#courseFilter").innerHTML='<option value="">Todos os cursos</option>'+[...new Set(apps.map(a=>a.curso))].map(c=>`<option>${c}</option>`).join("");
+ if(!$('#metrics'))return;
+ $('#metrics').innerHTML=metric('Turmas monitoradas','—','Consultando Supabase','▤')+metric('Estudantes cadastrados','—','Consultando Supabase','♙')+metric('Aplicações realizadas','—','Consultando Supabase','✓')+metric('Média institucional','—','Consultando Supabase','↗');
+ for(const id of ['evolutionChart','statusSummary','attentionList','dashboardPriorities'])if($('#'+id))$('#'+id).textContent='Aguardando dados...';
 }
+
 const views={
  agenda:["Agenda SAEP",`<div class="panel calendar-panel">
  <div class="calendar-toolbar"><div><h3>Calendário de aplicações</h3><p>Visualização mensal das aplicações dos simulados SAEP.</p></div>
@@ -58,14 +44,13 @@ const views={
 };
 const dashboardMarkup = `
 <div class="welcome"><div><div class="eyebrow light">PAINEL DA UNIDADE</div><h2>Acompanhamento dos simulados SAEP</h2><p>Monitore aplicações, resultados e oportunidades de melhoria pedagógica.</p></div><div class="welcome-icon">◉</div></div>
-<div class="metric-grid" id="metrics"></div>
+<div class="panel"><div class="form-grid"><label>Curso<select id="dashCourse"><option value="">Todos os cursos</option></select></label><label>Turma<select id="dashClass"></select></label><label>Avaliação<select id="dashSim"></select></label><label>De<input type="date" id="dashFrom"></label><label>Até<input type="date" id="dashTo"></label></div><p class="hint">Curso e turma filtram os cadastros; avaliação e período filtram aplicações e resultados.</p><button class="secondary" id="dashRefresh">Atualizar dados</button></div><div class="metric-grid" id="metrics"></div>
 <div class="dashboard-grid">
- <article class="panel chart-panel"><div class="panel-heading"><div><h3>Evolução do desempenho</h3><p>Média geral por aplicação · dados demonstrativos</p></div><select id="courseFilter"><option value="">Todos os cursos</option></select></div><div class="chart" id="evolutionChart"></div></article>
+ <article class="panel chart-panel"><div class="panel-heading"><div><h3>Evolução do desempenho</h3><p>Média das notas gerais por aplicação</p></div></div><div class="chart" id="evolutionChart"></div></article>
  <article class="panel"><div class="panel-heading"><div><h3>Status das aplicações</h3><p>Planejamento e execução</p></div></div><div id="statusSummary" class="status-summary"></div></article>
- <article class="panel wide"><div class="panel-heading"><div><h3>Turmas vinculadas</h3><p>Dados consultados diretamente no Supabase conforme seu perfil</p></div><button class="text-button" data-go="agenda">Ver agenda →</button></div><div class="table-wrap"><table><thead><tr><th>Turma</th><th>Curso</th><th>Professor responsável</th><th>Situação</th></tr></thead><tbody id="dashboardTurmaRows"><tr><td colspan="4">Carregando turmas...</td></tr></tbody></table></div></article>
+ <article class="panel wide"><div class="panel-heading"><div><h3>Turmas vinculadas</h3><p>Dados consultados diretamente no Supabase conforme seu perfil</p></div><button class="text-button" data-go="agenda">Ver agenda →</button></div><div class="table-wrap"><table><thead><tr><th>Turma</th><th>Curso</th><th>Professor vinculado</th><th>Média geral</th></tr></thead><tbody id="dashboardTurmaRows"><tr><td colspan="4">Carregando turmas...</td></tr></tbody></table></div></article>
  <article class="panel"><div class="panel-heading"><div><h3>Pontos de atenção</h3><p>Indicadores para acompanhamento</p></div></div><div id="attentionList" class="attention-list"></div></article>
-</div>
-<div class="notice"><strong>Ambiente de validação:</strong> autenticação real ativa. Os painéis e indicadores ainda contêm dados demonstrativos; os indicadores do Dashboard ainda são demonstrativos.</div>`;
+<article class="panel"><h3>Prioridades pedagógicas</h3><p class="hint">Cruzamentos abaixo da meta interna de 75%</p><div id="dashboardPriorities"></div><button class="text-button" data-go="competencias">Ver competências →</button></article></div><div class="notice" id="dashNotice">Aguardando consulta ao Supabase.</div>`;
 let saepSession = { client: null, profile: null };
 let currentView = 'dashboard';
 const safeText = value => String(value ?? '').replace(/[&<>"']/g, ch => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));
@@ -103,21 +88,48 @@ async function getTurmasDoUsuario(){
   return rows.map(t=>({...t, curso_nome:cursoMap.get(t.curso_id) || 'Curso não disponível'}));
 }
 async function loadDashboardTurmas(){
-  const tbody = document.getElementById('dashboardTurmaRows');
-  if(!tbody) return;
-  tbody.innerHTML = '<tr><td colspan="4">Carregando turmas...</td></tr>';
-  try{
-    const turmas = await getTurmasDoUsuario();
-    if(!document.getElementById('dashboardTurmaRows')) return;
-    if(!turmas.length){
-      tbody.innerHTML = '<tr><td colspan="4">Nenhuma turma vinculada a este perfil foi encontrada.</td></tr>';
-      return;
-    }
-    tbody.innerHTML = turmas.map(t=>`<tr><td>${safeText(t.nome)}</td><td>${safeText(t.curso_nome)}</td><td>${saepSession.profile.papel === 'professor' ? safeText(saepSession.profile.nome) : '—'}</td><td><span class="status done">Cadastrada</span></td></tr>`).join('');
-  }catch(err){
-    console.error('Falha ao carregar turmas:', err);
-    if(document.getElementById('dashboardTurmaRows')) tbody.innerHTML = `<tr><td colspan="4">Não foi possível carregar as turmas: ${safeText(err.message || 'erro de consulta')}</td></tr>`;
-  }
+ const root=$('#metrics');if(!root||currentView!=='dashboard')return;
+ const {client,profile}=saepSession;if(!client||!profile)return;
+ const token=Symbol();root.dashboardToken=token;
+ const live=()=>root.isConnected&&root.dashboardToken===token&&saepSession.profile===profile;
+ renderDashboard();
+ const notice=$('#dashNotice');
+ const read=async(table,fields,key,ids)=>{const out=[];for(let i=0;i<ids.length;i+=50){for(let offset=0;;offset+=500){const {data,error}=await client.from(table).select(fields).in(key,ids.slice(i,i+50)).order(table==='professor_turmas'?'id':'id').range(offset,offset+499);if(error)throw error;out.push(...(data||[]));if((data||[]).length<500)break;}}return out;};
+ const pct=n=>n==null?'—':Number(n).toLocaleString('pt-BR',{maximumFractionDigits:2})+'%';
+ const avg=rs=>rs.length?rs.reduce((a,r)=>a+Number(r.pontuacao),0)/rs.length:null;
+ const opts=(rows,label)=>`<option value="">${label}</option>`+rows.map(x=>`<option value="${safeText(x.id)}">${safeText(x.nome)}</option>`).join('');
+ try{
+ const turmas=(await getTurmasDoUsuario()).filter(t=>t.unidade_id===profile.unidade_id),ids=turmas.map(t=>t.id);
+ const [students,apps,links]=await Promise.all([read('alunos','id,turma_id,ativo','turma_id',ids),read('aplicacoes','id,turma_id,simulado_id,professor_id,agenda_professor_id,data_aplicacao,status','turma_id',ids),read('professor_turmas','id,turma_id,professor_id','turma_id',ids)]);
+ const unique=xs=>[...new Set(xs.filter(Boolean))];
+ const appIds=apps.map(a=>a.id);
+ const [results,sims,profiles,reports]=await Promise.all([read('resultados','id,aluno_id,aplicacao_id,competencia_id,pontuacao','aplicacao_id',appIds),read('simulados','id,nome','id',unique(apps.map(a=>a.simulado_id))),read('perfis','id,nome','id',unique(links.map(l=>l.professor_id).concat(apps.map(a=>a.professor_id)))),read('relatorios_competencia_saep','id,aplicacao_id,cruzamentos','aplicacao_id',appIds)]);
+ if(!live())return;
+ const course=$('#dashCourse'),cls=$('#dashClass'),sim=$('#dashSim'),from=$('#dashFrom'),to=$('#dashTo');
+ const fill=(el,rows,label)=>{const old=el.value;el.innerHTML=opts(rows,label);if(rows.some(r=>r.id===old))el.value=old;};
+ fill(course,[...new Map(turmas.filter(t=>t.curso_id).map(t=>[t.curso_id,{id:t.curso_id,nome:t.curso_nome}])).values()],'Todos os cursos');
+ const draw=()=>{if(!live())return;
+ const ct=turmas.filter(t=>!course.value||t.curso_id===course.value);fill(cls,ct,'Todas as turmas');const ts=ct.filter(t=>!cls.value||t.id===cls.value),tid=new Set(ts.map(t=>t.id));
+ const base=apps.filter(a=>tid.has(a.turma_id));fill(sim,sims.filter(s=>base.some(a=>a.simulado_id===s.id)),'Todas as avaliações');
+ if(from.value&&to.value&&from.value>to.value){notice.textContent='Período inválido: data inicial posterior à final.';return;}
+ const aa=base.filter(a=>(!sim.value||a.simulado_id===sim.value)&&(!from.value||a.data_aplicacao>=from.value)&&(!to.value||a.data_aplicacao<=to.value));const aid=new Set(aa.map(a=>a.id));
+ const ss=students.filter(s=>tid.has(s.turma_id)),sid=new Set(ss.map(s=>s.id));const rr=results.filter(r=>aid.has(r.aplicacao_id)&&sid.has(r.aluno_id)&&r.competencia_id===null&&r.pontuacao!=null&&r.pontuacao!==''&&Number.isFinite(Number(r.pontuacao))&&Number(r.pontuacao)>=0&&Number(r.pontuacao)<=100);
+ const done=aa.filter(a=>a.status==='concluida').length;
+ root.innerHTML=metric('Turmas monitoradas',ts.length,'Turmas cadastradas no recorte','▤')+metric('Estudantes cadastrados',ss.length,ss.filter(s=>s.ativo).length+' ativos','♙')+metric('Aplicações realizadas',done,'De '+aa.length+' aplicações','✓')+metric('Média institucional',pct(avg(rr)),new Set(rr.map(r=>r.aluno_id)).size+' estudantes avaliados · '+rr.length+' notas gerais','↗');
+ const series=aa.map(a=>({a,v:avg(rr.filter(r=>r.aplicacao_id===a.id))})).filter(x=>x.v!==null).sort((x,y)=>x.a.data_aplicacao.localeCompare(y.a.data_aplicacao));
+ $('#evolutionChart').innerHTML=series.length?series.slice(-12).map(({a,v})=>`<div class="chart-col" title="${safeText(sims.find(s=>s.id===a.simulado_id)?.nome||'Avaliação')} · ${safeText(ts.find(t=>t.id===a.turma_id)?.nome)}"><div class="bar" style="height:${Math.max(1,v)}%"><b>${pct(v)}</b></div><small>${safeText(fmtDate(a.data_aplicacao))}</small></div>`).join(''):'<p>Sem notas gerais no recorte.</p>';
+ const statuses=[['Concluídas','concluida','#159b78'],['Agendadas','agendada','#3978b8'],['Pendentes','pendente','#e99a3e'],['Canceladas','cancelada','#b45353'],['Outras',null,'#888']];
+ $('#statusSummary').innerHTML=statuses.map(([n,k,c])=>{const v=aa.filter(a=>k?a.status===k:!statuses.slice(0,4).some(x=>x[1]===a.status)).length;return `<div class="status-row"><span>${n}</span><div class="track"><div class="fill" style="width:${aa.length?100*v/aa.length:0}%;background:${c}"></div></div><b>${v}</b></div>`;}).join('');
+ $('#dashboardTurmaRows').innerHTML=ts.map(t=>{const names=unique(links.filter(l=>l.turma_id===t.id).map(l=>profiles.find(p=>p.id===l.professor_id)?.nome));const tr=rr.filter(r=>aa.some(a=>a.id===r.aplicacao_id&&a.turma_id===t.id));return `<tr><td>${safeText(t.nome)}</td><td>${safeText(t.curso_nome)}</td><td>${safeText(names.join(', ')||'—')}</td><td>${pct(avg(tr))}</td></tr>`;}).join('')||'<tr><td colspan="4">Nenhuma turma no recorte.</td></tr>';
+ const crosses=reports.filter(r=>aid.has(r.aplicacao_id)).flatMap(r=>(Array.isArray(r.cruzamentos)?r.cruzamentos:[]).filter(x=>Number.isFinite(x.aproveitamento)&&x.aproveitamento<75).map(x=>({...x,app:aa.find(a=>a.id===r.aplicacao_id)}))).sort((a,b)=>a.aproveitamento-b.aproveitamento);
+ const alerts=[aa.filter(a=>a.status==='pendente').length+' aplicações pendentes.',aa.filter(a=>a.status==='concluida'&&!rr.some(r=>r.aplicacao_id===a.id)).length+' aplicações concluídas sem notas gerais.',crosses.length+' cruzamentos abaixo da meta interna de 75%.'];
+ $('#attentionList').innerHTML=alerts.map(x=>`<div class="attention"><i></i><span>${safeText(x)}</span></div>`).join('');
+ $('#dashboardPriorities').innerHTML=`<p><b>${pct(avg(rr))}</b> · meta interna 75%</p>`+(crosses.slice(0,5).map(x=>`<div style="margin:12px 0"><b>${safeText(x.codigo||'')} · ${safeText(x.conhecimento)}</b> — ${pct(x.aproveitamento)}<p class="hint">${safeText(ts.find(t=>t.id===x.app?.turma_id)?.nome||'')} · ${safeText(dateFmt(x.app?.data_aplicacao))}</p><div class="track"><div class="fill" style="width:${Math.max(0,x.aproveitamento)}%;background:#e99a3e"></div></div></div>`).join('')||'<p>Nenhum cruzamento prioritário disponível no recorte.</p>');
+ notice.textContent='Dados do Supabase · média aritmética das notas gerais válidas · gráfico limitado às 12 últimas aplicações com notas · meta interna, não oficial.';
+ const pill=$('#dataModePill');if(pill){pill.textContent='DADOS DO SUPABASE';pill.title='Dados consultados conforme o perfil.';}
+ };
+ for(const el of [course,cls,sim,from,to])el.onchange=draw;$('#dashRefresh').onclick=loadDashboardTurmas;draw();
+ }catch(e){if(!live())return;renderDashboard();notice.textContent='Falha ao consultar dados: '+(e.message||'Erro desconhecido');$('#dashRefresh').onclick=loadDashboardTurmas;const pill=$('#dataModePill');if(pill)pill.textContent='FALHA NA CONSULTA';}
 }
 // Cadastro de turmas e alunos - importacao de cinco colunas (sem notas).
 async function renderTurmasReais(){
@@ -606,8 +618,8 @@ function showView(name){
  currentView = name;
  const modePill=document.getElementById('dataModePill');
  if(modePill){
-  modePill.textContent=['turmas','resultados','competencias','relatorios','agenda','professores','comunicacao'].includes(name)?'DADOS DO SUPABASE':'DADOS DEMONSTRATIVOS';
-  modePill.title=['turmas','resultados','competencias','relatorios','agenda','professores','comunicacao'].includes(name)?'Esta tela consulta dados reais do Supabase conforme as permissões do perfil.':'Esta área ainda utiliza dados demonstrativos ou funcionalidades em validação.';
+  modePill.textContent=['dashboard','turmas','resultados','competencias','relatorios','agenda','professores','comunicacao'].includes(name)?'DADOS DO SUPABASE':'DADOS DEMONSTRATIVOS';
+  modePill.title=['dashboard','turmas','resultados','competencias','relatorios','agenda','professores','comunicacao'].includes(name)?'Esta tela consulta dados reais do Supabase conforme as permissões do perfil.':'Esta área ainda utiliza dados demonstrativos ou funcionalidades em validação.';
  }
  if(name==="dashboard"){
   $("#pageTitle").textContent="Visão geral";
