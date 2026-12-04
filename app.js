@@ -857,7 +857,7 @@ async function initAgenda(){
  $('#appMatrix').onchange=refreshAgendaNames;$('#appStatus').onchange=refreshAgendaStatus;const oldTurmaChange=$('#appTurma').onchange;$('#appTurma').onchange=()=>{$('#appSim').value='';refreshAgendaMatrices();oldTurmaChange();};$('#reloadAppMail').onclick=()=>fillAgendaMail();$('#newApplication').disabled=true;try{await loadAgenda();if(!$('#calendarGrid'))return;$('#newApplication').disabled=!agendaCanManage();renderCalendar();const old=localRead(agendaKey(),[]);if(false&&agendaCanManage()&&old.length){const b=document.createElement('button');b.className='secondary';b.textContent='Recuperar agendamentos locais';b.onclick=()=>recoverLocalAgenda(old);$('#verifyAgenda').after(b);}}catch(e){if($('#selectedDay'))$('#selectedDay').textContent='Falha ao carregar agenda: '+e.message;}
 }
 async function recoverLocalAgenda(old){if(!agendaCanManage()||!agendaReady)return;const e=old.find(x=>!agendaRemote.some(r=>r.id===x.id));if(!e){toast('Registros locais já recuperados.');return;}const p=professors.find(p=>p.ativo&&p.email.toLowerCase()===String(e.email).toLowerCase());if(!p){toast('Recupere primeiro o professor na aba Professores.');return;}if(!agendaClasses.some(t=>t.id===e.turma_id)){toast('Turma local não pertence à unidade atual.');return;}if(!confirm('Recuperar agendamento de '+e.data+'? Selecione a avaliação e confira os dados.'))return;await openAgendaForm(e.data,{...e,id:null,professor_id:p.id});agendaEditId=null;agendaRecoveryId=e.id;}
-// 09.1 — gerenciamento de vínculos de contas existentes, separado da agenda.
+// 09.2 — gerenciamento de vínculos de contas existentes, separado da agenda.
 async function renderProfessorLinks(root){
  const {client,profile}=saepSession;
  const live=()=>root.isConnected&&saepSession.profile===profile&&agendaCanManage();
@@ -870,13 +870,26 @@ async function renderProfessorLinks(root){
  read('turmas','id,nome,ativo,curso_id',q=>q.eq('unidade_id',profile.unidade_id)),
  read('cursos','id,nome',q=>q.eq('unidade_id',profile.unidade_id))]);
  if(!live())return;
- root.innerHTML='<h3>Gerenciar vínculos com turmas</h3><p class="hint">Contas de acesso existentes. O cadastro de comunicação acima não cria uma conta. Turmas encerradas são preservadas.</p><label>Professor<select id="linkProfessor"><option value="">Selecione</option>'+people.map(p=>`<option value="${safeText(p.id)}" ${p.ativo?'':'disabled'}>${safeText(p.nome)} — ${safeText(p.email)}${p.ativo?'':' (inativo)'}</option>`).join('')+'</select></label><div id="linkDetails"></div>';
+ root.innerHTML='<h3>Gerenciar vínculos com turmas</h3><p class="hint">Contas de acesso existentes. O cadastro de comunicação acima não cria uma conta. Vínculos históricos são mantidos até uma desvinculação explícita.</p><label>Professor<select id="linkProfessor"><option value="">Selecione</option>'+people.map(p=>`<option value="${safeText(p.id)}" ${p.ativo?'':'disabled'}>${safeText(p.nome)} — ${safeText(p.email)}${p.ativo?'':' (inativo)'}</option>`).join('')+'</select></label><div id="linkDetails"></div>';
  const select=root.querySelector('#linkProfessor'),details=root.querySelector('#linkDetails');let generation=0,busy=false;
  const draw=async()=>{const token=++generation,id=select.value;details.textContent='';if(!id)return;details.textContent='Consultando vínculos...';try{
  const links=await read('professor_turmas','id,turma_id',q=>q.eq('professor_id',id));if(!live()||token!==generation)return;
  const linked=new Set(links.map(l=>l.turma_id));
  details.innerHTML='<p>Selecione novas turmas ativas. Vínculos existentes não serão removidos nesta operação.</p>'+classes.filter(t=>t.ativo||linked.has(t.id)).map(t=>`<label style="display:block;margin:8px 0"><input type="checkbox" style="width:auto" value="${safeText(t.id)}" ${linked.has(t.id)?'checked disabled':''}> ${safeText(t.nome)} — ${safeText(courses.find(c=>c.id===t.curso_id)?.nome||'Curso')} ${!t.ativo?'(encerrada · histórico)':linked.has(t.id)?'(vinculada)':''}</label>`).join('')+'<p class="hint">'+links.length+' vínculo(s) registrado(s) para esta conta.</p><button class="primary" type="button" id="addProfessorLinks">Salvar novos vínculos</button><p id="linkStatus" role="status"></p>';
  const save=details.querySelector('#addProfessorLinks'),status=details.querySelector('#linkStatus');
+ const existing=links.filter(l=>classes.some(t=>t.id===l.turma_id));
+ details.insertAdjacentHTML('beforeend','<h3>Vínculos existentes</h3><div class="table-wrap"><table><thead><tr><th>Turma</th><th>Situação</th><th>Ação</th></tr></thead><tbody>'+ (existing.map(l=>{const t=classes.find(t=>t.id===l.turma_id);return `<tr><td>${safeText(t.nome)}</td><td>${t.ativo?'Ativa':'Encerrada · histórico'}</td><td><button type="button" class="secondary" data-unlink="${safeText(l.id)}">Desvincular</button></td></tr>`;}).join('')||'<tr><td colspan="3">Nenhum vínculo nesta unidade.</td></tr>')+'</tbody></table></div>');
+ const lock=flag=>{select.disabled=save.disabled=flag;details.querySelectorAll('button[data-unlink],input:not([checked])').forEach(el=>el.disabled=flag);};
+ details.querySelectorAll('[data-unlink]').forEach(b=>b.onclick=async()=>{
+ if(busy||!live()||select.value!==id||token!==generation)return;
+ const link=existing.find(l=>l.id===b.dataset.unlink),t=classes.find(t=>t.id===link?.turma_id);if(!link||!t)return;
+ if(!confirm('Desvincular o professor da turma '+t.nome+'? O acesso por este vínculo será removido. Alunos, notas e relatórios não serão excluídos.'+(!t.ativo?' ATENÇÃO: a turma está encerrada e não poderá receber novo vínculo enquanto permanecer inativa.':'')))return;
+ busy=true;lock(true);try{
+ const rows=await checked(client.from('professor_turmas').delete().eq('id',link.id).eq('professor_id',id).eq('turma_id',t.id).select('id'));
+ if(rows.length!==1||rows[0].id!==link.id)throw Error('Desvinculação não confirmada. Confira as permissões e recarregue a tela.');
+ if(live()){toast('Professor desvinculado da turma.');await draw();}
+ }catch(e){if(live())status.textContent='Falha: '+e.message+' Confira os vínculos antes de repetir.';}finally{busy=false;lock(false);}
+ });
  save.onclick=async()=>{if(busy||!live()||select.value!==id)return;const ids=[...details.querySelectorAll('input:checked:not(:disabled)')].map(x=>x.value);if(!ids.length){status.textContent='Selecione pelo menos uma nova turma.';return;}if(!ids.every(x=>classes.some(t=>t.id===x&&t.ativo&&!linked.has(x))))return;if(!confirm('Cadastrar '+ids.length+' novo(s) vínculo(s)?'))return;busy=true;select.disabled=save.disabled=true;try{const rows=await checked(client.from('professor_turmas').insert(ids.map(turma_id=>({professor_id:id,turma_id,criado_por:profile.id}))).select('id'));if(rows.length!==ids.length)throw Error('Quantidade não confirmada. Consulte novamente.');if(live()){toast('Vínculos cadastrados.');await draw();}}catch(e){if(live())status.textContent='Falha: '+e.message+' Confira os vínculos antes de repetir.';}finally{busy=false;select.disabled=save.disabled=false;}};
  }catch(e){if(live()&&token===generation)details.textContent=e.message;}};select.onchange=draw;
  }catch(e){if(live())root.textContent='Falha ao consultar contas: '+e.message;}
