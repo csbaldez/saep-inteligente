@@ -143,6 +143,14 @@
     try { janela.showModal(); } catch { fecharSenhaTemporaria(); alert('Não foi possível abrir a janela. Não repita o cadastro; solicite redefinição.'); }
   }
 
+  window.addEventListener("saep:senha-temporaria", event => {
+    const d=event.detail; const g=generation; const u=activeUser;
+    if(!u || !d || typeof d.senha!=="string")return;
+    mostrarSenhaTemporaria(d.senha,d.nome,d.turmas||[],()=>generation===g&&activeUser===u);
+    const titulo=document.getElementById("saepSenhaTitulo"); if(titulo&&d.redefinicao)titulo.textContent="Senha redefinida com sucesso";
+    d.senha="";
+  });
+
   function instalarDiagnosticoCadastro(profile) {
 
     document.getElementById('saepTesteCadastro')?.remove();
@@ -403,7 +411,7 @@
 
     // Diagnóstico temporário da Edge Function.
 
-    instalarDiagnosticoCadastro(profile);
+    // Diagnósticos flutuantes desativados na versão 09.4.
 
   }
 
