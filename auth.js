@@ -1,5 +1,4 @@
-
-// Autenticação SAEP — versão 09.3
+// Autenticação SAEP — versão 09.3.1
 // Diagnóstico temporário de segurança do cadastro
 
 (() => {
@@ -79,6 +78,7 @@
     button.textContent = 'Entrar';
 
     document.getElementById('saepTesteCadastro')?.remove();
+    document.getElementById('saepTesteDuplicado')?.remove();
 
     window.dispatchEvent(
       new CustomEvent('saep:signed-out')
@@ -93,6 +93,7 @@
   function instalarDiagnosticoCadastro(profile) {
 
     document.getElementById('saepTesteCadastro')?.remove();
+    document.getElementById('saepTesteDuplicado')?.remove();
 
     const testeCadastro = document.createElement('button');
 
@@ -208,6 +209,60 @@
     });
 
     document.body.appendChild(testeCadastro);
+
+    if (profile.papel !== 'administrador') return;
+
+    const duplicado = document.createElement('button');
+    duplicado.id = 'saepTesteDuplicado';
+    duplicado.type = 'button';
+    duplicado.textContent = 'Testar cadastro duplicado';
+    duplicado.style.cssText = testeCadastro.style.cssText;
+    duplicado.style.bottom = '75px';
+    duplicado.addEventListener('click', async () => {
+      const g = generation;
+      const atual = () => generation === g && activeUser === profile.id;
+      if (!atual()) return;
+      duplicado.disabled = true;
+      try {
+        const {data: admin, error: ea} = await client.from('perfis')
+          .select('papel,ativo').eq('id',profile.id).single();
+        if (ea || admin?.papel !== 'administrador' || !admin.ativo) throw Error('Permissão não confirmada.');
+        const {data: professores,error: ep} = await client.from('perfis')
+          .select('id,email,nome,unidade_id').eq('papel','professor').eq('ativo',true).order('id').limit(100);
+        if (ep) throw Error('Consulta de professores falhou.');
+        let corpo = null;
+        for (const p of professores || []) {
+          if (!p.nome?.trim() || !p.email || p.email !== p.email.trim().toLowerCase() || !p.unidade_id) continue;
+          const {data:u,error:eu} = await client.from('unidades').select('id').eq('id',p.unidade_id).eq('ativo',true).maybeSingle();
+          if (eu) throw Error('Consulta de unidade falhou.');
+          if (!u) continue;
+          const {data:v,error:ev} = await client.from('professor_turmas').select('turma_id').eq('professor_id',p.id);
+          if (ev) throw Error('Consulta de vínculos falhou.');
+          if (!v?.length) continue;
+          const {data:t,error:et} = await client.from('turmas').select('id').in('id',v.map(x=>x.turma_id)).eq('unidade_id',u.id).eq('ativo',true).limit(1);
+          if (et) throw Error('Consulta de turmas falhou.');
+          if (!t?.length) continue;
+          corpo = {nome:p.nome,email:p.email,unidade_id:u.id,turmas:[t[0].id]};
+          break;
+        }
+        if (!corpo) throw Error('Nenhum cadastro elegível encontrado.');
+        if (!atual() || !confirm('Enviar teste de duplicidade com um cadastro existente?')) return;
+        const {data: existente,error: ee} = await client.from('perfis').select('id').eq('email',corpo.email).single();
+        if (ee || !existente) throw Error('Duplicidade não confirmada. Teste cancelado.');
+        if (!atual()) return;
+        const {data,error,response} = await client.functions.invoke('saep-cadastrar-professor',{body:corpo});
+        const status = error?.context?.status ?? response?.status ?? 'Indisponível';
+        let resultado = data;
+        if (error?.context instanceof Response) { try { resultado = await error.context.json(); } catch { resultado = null; } }
+        if (!atual()) return;
+        const aprovado = status === 409 && resultado?.sucesso === false && resultado?.mensagem === 'Ja existe um perfil com este email.';
+        alert('TESTE 06 — CADASTRO DUPLICADO\nHTTP: '+status+'\n'+(aprovado?'APROVADO — perfil duplicado bloqueado.':'NÃO CONFIRMADO — não repita antes de revisão administrativa.'));
+      } catch (e) {
+        if (atual()) alert('Teste interrompido. Confira os registros antes de repetir.');
+      } finally { duplicado.disabled = false; }
+    });
+    document.body.appendChild(duplicado);
+
 
   }
 
