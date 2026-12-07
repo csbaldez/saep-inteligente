@@ -64,6 +64,7 @@
 
   function showLogin(text = '') {
 
+    fecharAlteracaoObrigatoria();
     generation++;
     activeUser = null;
     pending = null;
@@ -420,6 +421,71 @@
   // CARREGAMENTO DO PERFIL
   // ==================================================
 
+
+  function fecharAlteracaoObrigatoria() {
+    const d = document.getElementById('saepAlteracaoObrigatoria');
+    if (d) { d.querySelectorAll('input').forEach(i => i.value = ''); d.remove(); }
+  }
+
+  function mostrarAlteracaoObrigatoria(profile, token, controle) {
+    fecharAlteracaoObrigatoria();
+    appShell.classList.add('hidden');
+    loginScreen.classList.add('hidden');
+    window.dispatchEvent(new CustomEvent('saep:signed-out'));
+    const d = document.createElement('dialog');
+    d.id = 'saepAlteracaoObrigatoria';
+    d.setAttribute('aria-labelledby','saepAlteracaoTitulo');
+    d.innerHTML = `<div class="saep-password-brand">SAEP INTELIGENTE · SEGURANÇA</div>
+      <h2 id="saepAlteracaoTitulo">Alteração obrigatória de senha</h2>
+      <p>Para acessar a plataforma, cadastre uma nova senha.</p>
+      <form class="saep-password-form">
+      <label>Senha atual<input type="password" name="atual" autocomplete="current-password" required></label>
+      <label>Nova senha<input type="password" name="nova" autocomplete="new-password" required></label>
+      <label>Confirmar nova senha<input type="password" name="confirmacao" autocomplete="new-password" required></label>
+      <label class="saep-password-toggle"><input type="checkbox" name="mostrar"> Mostrar senhas</label>
+      <div class="saep-password-rules" aria-live="polite"></div>
+      <div class="saep-password-message" role="status"></div>
+      <button class="saep-password-submit" type="submit">Alterar senha</button>
+      <button class="saep-password-exit" type="button">Sair</button></form>`;
+    document.body.appendChild(d);
+    const f = d.querySelector('form'), e = f.elements;
+    const msg = d.querySelector('[role=status]'), submit = f.querySelector('[type=submit]'), exit = f.querySelector('[type=button]');
+    const atual = () => generation === token && activeUser === profile.id && d.isConnected;
+    let busy = false, bloqueado = !!(controle.alteracao_operacao_id || controle.redefinicao_operacao_id || controle.alteracao_etapa);
+    const regras = () => { const v = e.nova.value; return [[v.length >= 12,'Mínimo de 12 caracteres'],[new TextEncoder().encode(v).length <= 72,'Até 72 bytes'],[/[A-Z]/.test(v) && /[a-z]/.test(v),'Maiúsculas e minúsculas'],[/[0-9]/.test(v),'Número'],[/[^A-Za-z0-9\s]/.test(v),'Caractere especial']]; };
+    function atualizar() {
+      const r = regras();
+      d.querySelector('.saep-password-rules').replaceChildren(...r.map(([ok,t]) => {const x=document.createElement('div'); x.textContent=(ok?'✓ ':'○ ')+t; x.className=ok?'ok':''; return x;}));
+      submit.disabled = busy || bloqueado || !r.every(([ok])=>ok) || !e.atual.value || e.atual.value===e.nova.value || e.nova.value!==e.confirmacao.value;
+    }
+    f.addEventListener('input',atualizar);
+    e.mostrar.addEventListener('change',()=>{for(const i of [e.atual,e.nova,e.confirmacao]) i.type=e.mostrar.checked?'text':'password';});
+    d.addEventListener('cancel',ev=>ev.preventDefault());
+    async function sair(text='') {
+      try { const {error}=await client.auth.signOut({scope:'local'}); if(error) throw error; showLogin(text); }
+      catch { if(atual()) msg.textContent='Não foi possível sair. Tente novamente.'; }
+    }
+    exit.addEventListener('click',()=>{if(!busy) sair();});
+    if(bloqueado) msg.textContent='Existe uma operação em andamento. Procure o administrador antes de tentar novamente.';
+    f.addEventListener('submit',async ev=>{
+      ev.preventDefault(); atualizar(); if(!atual() || submit.disabled) return;
+      busy=true; exit.disabled=true; atualizar(); msg.textContent='Verificando e atualizando senha…';
+      try {
+        const {data,error}=await client.functions.invoke('saep-alterar-senha-professor',{body:{senha_atual:e.atual.value,nova_senha:e.nova.value,confirmacao_senha:e.confirmacao.value}});
+        if(!atual()) return;
+        let r=data;
+        if(error?.context instanceof Response) {try {r=await error.context.json();}catch{r=null;}}
+        if(!atual()) return;
+        if(!error && r?.sucesso===true && r?.nova_autenticacao_obrigatoria===true){bloqueado=true; msg.textContent='Senha alterada. Entre novamente.'; await sair('Senha alterada. Entre com sua nova senha.'); return;}
+        const status=error?.context?.status;
+        bloqueado=!!r?.revisao_necessaria || !r || ![400,401,429].includes(status);
+        msg.textContent=bloqueado?'Operação não confirmada. Procure o administrador antes de repetir.':(r.mensagem || 'Não foi possível alterar a senha.');
+      } catch {if(atual()){bloqueado=true;msg.textContent='Operação não confirmada. Procure o administrador.';}}
+      finally {if(atual()){for(const i of [e.atual,e.nova,e.confirmacao]) i.value=''; busy=false;exit.disabled=false;atualizar();}}
+    });
+    atualizar(); d.showModal();
+  }
+
   function loadProfile(user) {
 
     if (activeUser === user.id) {
@@ -464,6 +530,20 @@
           throw Error('Papel não reconhecido.');
         }
 
+        if (data.papel === 'professor') {
+          const {data: controle,error: ec} = await client.from('professores_controle_acesso')
+            .select('alteracao_senha_obrigatoria,alteracao_operacao_id,alteracao_etapa,redefinicao_operacao_id').eq('professor_id',user.id).maybeSingle();
+          if (token !== generation) return;
+          if (ec || !controle) throw Error('Controle de acesso não confirmado.');
+          if (controle.alteracao_senha_obrigatoria === true) {
+            activeUser = user.id;
+            mostrarAlteracaoObrigatoria(data,token,controle);
+            return;
+          }
+          const {data: liberado,error: el} = await client.rpc('saep_acesso_liberado');
+          if (token !== generation) return;
+          if (el || liberado !== true) throw Error('Sessão não autorizada. Entre novamente.');
+        }
         activeUser = user.id;
 
         showApp(data);
