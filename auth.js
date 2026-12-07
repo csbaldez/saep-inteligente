@@ -1,4 +1,4 @@
-// Autenticação SAEP — versão 09.3.2
+// Autenticação SAEP — versão 09.3.3
 // Diagnóstico temporário de segurança do cadastro
 
 (() => {
@@ -79,6 +79,7 @@
 
     document.getElementById('saepTesteCadastro')?.remove();
     document.getElementById('saepTesteDuplicado')?.remove();
+    fecharSenhaTemporaria();
     document.getElementById('saepTesteValido')?.remove();
 
     window.dispatchEvent(
@@ -91,10 +92,62 @@
   // DIAGNOSTICO TEMPORARIO — ETAPA 09.3
   // ==================================================
 
+  function fecharSenhaTemporaria() {
+    const janela = document.getElementById('saepSenhaTemporaria');
+    if (!janela) return;
+    janela.querySelectorAll('input').forEach(campo => { campo.value = ''; });
+    janela.remove();
+  }
+
+  function mostrarSenhaTemporaria(senha, nome, turmas, atual, demonstracao = false) {
+    if (!atual()) return;
+    fecharSenhaTemporaria();
+    const janela = document.createElement('dialog');
+    janela.id = 'saepSenhaTemporaria';
+    janela.setAttribute('aria-labelledby', 'saepSenhaTitulo');
+    Object.assign(janela.style, {width:'min(440px, 90vw)', padding:'24px', border:'1px solid #cbd5e1', borderRadius:'12px', color:'#102b50', background:'#fff'});
+    const titulo = document.createElement('h2');
+    titulo.id = 'saepSenhaTitulo';
+    titulo.textContent = demonstracao ? 'Prévia — nenhuma conta criada' : 'Professor cadastrado com sucesso';
+    const resumo = document.createElement('p');
+    resumo.textContent = nome + ' — ' + turmas.join(', ');
+    const aviso = document.createElement('p');
+    aviso.textContent = demonstracao ? 'Valor fictício, sem validade para acesso.' : 'Senha temporária exibida uma única vez. Não compartilhe capturas. Alteração obrigatória no primeiro acesso.';
+    const campo = document.createElement('input');
+    campo.type = 'password'; campo.readOnly = true; campo.autocomplete = 'off';
+    campo.setAttribute('aria-label', 'Senha temporária'); campo.value = senha;
+    senha = '';
+    Object.assign(campo.style, {width:'100%', boxSizing:'border-box', padding:'12px', margin:'8px 0', fontFamily:'monospace'});
+    const controles = document.createElement('div');
+    Object.assign(controles.style, {display:'flex', gap:'8px', flexWrap:'wrap'});
+    const criarBotao = texto => { const b = document.createElement('button'); b.type='button'; b.textContent=texto; Object.assign(b.style,{padding:'10px', border:'1px solid #cbd5e1', borderRadius:'6px', background:'#102b50', color:'#fff', cursor:'pointer'}); return b; };
+    const exibir = criarBotao('Exibir senha');
+    const copiar = criarBotao('Copiar senha');
+    const concluir = criarBotao('Concluir');
+    const status = document.createElement('p'); status.setAttribute('role','status');
+    exibir.addEventListener('click', () => {
+      if (!atual()) return fecharSenhaTemporaria();
+      campo.type = campo.type === 'password' ? 'text' : 'password';
+      exibir.textContent = campo.type === 'password' ? 'Exibir senha' : 'Ocultar senha';
+    });
+    copiar.addEventListener('click', async () => {
+      if (!atual()) return fecharSenhaTemporaria();
+      try { await navigator.clipboard.writeText(campo.value); if (janela.isConnected) status.textContent = 'Copiada. Limpe a área de transferência após usar.'; }
+      catch { if (!janela.isConnected) return; campo.type='text'; exibir.textContent='Ocultar senha'; campo.focus(); campo.select(); status.textContent='Cópia automática indisponível. Pressione Ctrl+C.'; }
+    });
+    concluir.addEventListener('click', fecharSenhaTemporaria);
+    janela.addEventListener('cancel', e => { e.preventDefault(); fecharSenhaTemporaria(); });
+    controles.append(exibir,copiar,concluir);
+    janela.append(titulo,resumo,aviso,campo,controles,status);
+    document.body.appendChild(janela);
+    try { janela.showModal(); } catch { fecharSenhaTemporaria(); alert('Não foi possível abrir a janela. Não repita o cadastro; solicite redefinição.'); }
+  }
+
   function instalarDiagnosticoCadastro(profile) {
 
     document.getElementById('saepTesteCadastro')?.remove();
     document.getElementById('saepTesteDuplicado')?.remove();
+    fecharSenhaTemporaria();
     document.getElementById('saepTesteValido')?.remove();
 
     const testeCadastro = document.createElement('button');
@@ -265,52 +318,17 @@
     });
     document.body.appendChild(duplicado);
 
-    // TESTE 07 — criação real de uma conta fictícia.
+    // Prévia local: não cria contas nem chama a Edge Function.
     const valido = document.createElement('button');
     valido.id = 'saepTesteValido';
     valido.type = 'button';
-    valido.textContent = 'Testar cadastro válido';
+    valido.textContent = 'Testar janela de senha';
     valido.style.cssText = testeCadastro.style.cssText;
     valido.style.bottom = '130px';
-    let enviado = false;
-    valido.addEventListener('click', async () => {
+    valido.addEventListener('click', () => {
       const g = generation;
       const atual = () => generation === g && activeUser === profile.id;
-      if (!atual() || enviado || valido.disabled) return;
-      valido.disabled = true;
-      duplicado.disabled = true;
-      testeCadastro.disabled = true;
-      try {
-        const email = 'professor.teste093@example.com';
-        const nome = 'Professor Teste SAEP 093';
-        const nomes = ['HT-ELM-01-N-22-13490','HT-MEC-01-N-25-13490'];
-        const {data:admin,error:ea} = await client.from('perfis').select('papel,ativo').eq('id',profile.id).single();
-        if (ea || admin?.papel !== 'administrador' || !admin.ativo) throw Error('Permissão não confirmada.');
-        const {data:u,error:eu} = await client.from('unidades').select('id').eq('nome','SENAI - Ubá').eq('ativo',true).single();
-        if (eu || !u) throw Error('Unidade não confirmada.');
-        const {data:t,error:et} = await client.from('turmas').select('id,nome').eq('unidade_id',u.id).eq('ativo',true).in('nome',nomes);
-        if (et || t?.length !== 2 || !nomes.every(n=>t.filter(x=>x.nome===n).length===1)) throw Error('Turmas não confirmadas.');
-        const {data:p,error:ep} = await client.from('perfis').select('id').ilike('email',email);
-        if (ep || p?.length !== 0) throw Error('E-mail já existente ou consulta inconclusiva.');
-        if (!atual() || !confirm('Criar uma conta fictícia real: '+email+'\nUnidade: SENAI - Ubá\nTurmas: '+nomes.join(', ')+'\nConfirmar criação?')) return;
-        if (!atual()) return;
-        enviado = true;
-        const {data,error,response} = await client.functions.invoke('saep-cadastrar-professor',{body:{nome,email,unidade_id:u.id,turmas:t.map(x=>x.id)}});
-        const status = error?.context?.status ?? response?.status ?? 'Indisponível';
-        if (!atual()) return;
-        const aprovado = !error && status === 201 && data?.sucesso === true && data?.total_vinculos === 2 && data?.alteracao_senha_obrigatoria === true && typeof data?.senha_temporaria === 'string' && data.senha_temporaria.length > 0;
-        alert('TESTE 07 — CADASTRO VÁLIDO\nHTTP: '+status+'\n'+(aprovado?'Resposta aprovada — dois vínculos e senha temporária gerada. Conferir banco de dados.':'Resultado não confirmado. Não repita antes de revisão administrativa.'));
-        if (aprovado && atual()) {
-          // Exibição separada, somente mediante confirmação; nunca em logs.
-          if (confirm('Exibir a senha temporária uma única vez? Não compartilhe nem capture esta próxima tela.')) alert('Senha temporária da conta fictícia:\n'+data.senha_temporaria);
-        }
-      } catch (e) {
-        if (atual()) alert(enviado?'Resultado incerto. Não repita antes de conferir o banco.': 'Teste cancelado antes do envio. Confira unidade, turmas e e-mail.');
-      } finally {
-        valido.disabled = enviado;
-        duplicado.disabled = false;
-        testeCadastro.disabled = false;
-      }
+      mostrarSenhaTemporaria('Exemplo!00000000', 'Professor fictício', ['Turma demonstrativa'], atual, true);
     });
     document.body.appendChild(valido);
 
