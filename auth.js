@@ -1,4 +1,4 @@
-// Autenticação SAEP — versão 09.3.1
+// Autenticação SAEP — versão 09.3.2
 // Diagnóstico temporário de segurança do cadastro
 
 (() => {
@@ -79,6 +79,7 @@
 
     document.getElementById('saepTesteCadastro')?.remove();
     document.getElementById('saepTesteDuplicado')?.remove();
+    document.getElementById('saepTesteValido')?.remove();
 
     window.dispatchEvent(
       new CustomEvent('saep:signed-out')
@@ -94,6 +95,7 @@
 
     document.getElementById('saepTesteCadastro')?.remove();
     document.getElementById('saepTesteDuplicado')?.remove();
+    document.getElementById('saepTesteValido')?.remove();
 
     const testeCadastro = document.createElement('button');
 
@@ -262,6 +264,56 @@
       } finally { duplicado.disabled = false; }
     });
     document.body.appendChild(duplicado);
+
+    // TESTE 07 — criação real de uma conta fictícia.
+    const valido = document.createElement('button');
+    valido.id = 'saepTesteValido';
+    valido.type = 'button';
+    valido.textContent = 'Testar cadastro válido';
+    valido.style.cssText = testeCadastro.style.cssText;
+    valido.style.bottom = '130px';
+    let enviado = false;
+    valido.addEventListener('click', async () => {
+      const g = generation;
+      const atual = () => generation === g && activeUser === profile.id;
+      if (!atual() || enviado || valido.disabled) return;
+      valido.disabled = true;
+      duplicado.disabled = true;
+      testeCadastro.disabled = true;
+      try {
+        const email = 'professor.teste093@example.com';
+        const nome = 'Professor Teste SAEP 093';
+        const nomes = ['HT-ELM-01-N-22-13490','HT-MEC-01-N-25-13490'];
+        const {data:admin,error:ea} = await client.from('perfis').select('papel,ativo').eq('id',profile.id).single();
+        if (ea || admin?.papel !== 'administrador' || !admin.ativo) throw Error('Permissão não confirmada.');
+        const {data:u,error:eu} = await client.from('unidades').select('id').eq('nome','SENAI - Ubá').eq('ativo',true).single();
+        if (eu || !u) throw Error('Unidade não confirmada.');
+        const {data:t,error:et} = await client.from('turmas').select('id,nome').eq('unidade_id',u.id).eq('ativo',true).in('nome',nomes);
+        if (et || t?.length !== 2 || !nomes.every(n=>t.filter(x=>x.nome===n).length===1)) throw Error('Turmas não confirmadas.');
+        const {data:p,error:ep} = await client.from('perfis').select('id').ilike('email',email);
+        if (ep || p?.length !== 0) throw Error('E-mail já existente ou consulta inconclusiva.');
+        if (!atual() || !confirm('Criar uma conta fictícia real: '+email+'\nUnidade: SENAI - Ubá\nTurmas: '+nomes.join(', ')+'\nConfirmar criação?')) return;
+        if (!atual()) return;
+        enviado = true;
+        const {data,error,response} = await client.functions.invoke('saep-cadastrar-professor',{body:{nome,email,unidade_id:u.id,turmas:t.map(x=>x.id)}});
+        const status = error?.context?.status ?? response?.status ?? 'Indisponível';
+        if (!atual()) return;
+        const aprovado = !error && status === 201 && data?.sucesso === true && data?.total_vinculos === 2 && data?.alteracao_senha_obrigatoria === true && typeof data?.senha_temporaria === 'string' && data.senha_temporaria.length > 0;
+        alert('TESTE 07 — CADASTRO VÁLIDO\nHTTP: '+status+'\n'+(aprovado?'Resposta aprovada — dois vínculos e senha temporária gerada. Conferir banco de dados.':'Resultado não confirmado. Não repita antes de revisão administrativa.'));
+        if (aprovado && atual()) {
+          // Exibição separada, somente mediante confirmação; nunca em logs.
+          if (confirm('Exibir a senha temporária uma única vez? Não compartilhe nem capture esta próxima tela.')) alert('Senha temporária da conta fictícia:\n'+data.senha_temporaria);
+        }
+      } catch (e) {
+        if (atual()) alert(enviado?'Resultado incerto. Não repita antes de conferir o banco.': 'Teste cancelado antes do envio. Confira unidade, turmas e e-mail.');
+      } finally {
+        valido.disabled = enviado;
+        duplicado.disabled = false;
+        testeCadastro.disabled = false;
+      }
+    });
+    document.body.appendChild(valido);
+
 
 
   }
