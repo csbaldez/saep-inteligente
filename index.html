@@ -1,15 +1,221 @@
+
 <!DOCTYPE html>
-<html lang="pt-BR"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"><meta name="theme-color" content="#102b50"><meta name="version" content="1.0.0"><link rel="icon" type="image/x-icon" href="./favicon.ico?v=1"><title>SAEP Inteligente | Gestão de Simulados</title><link rel="stylesheet" href="style.css?v=20261208-100"><script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script><script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script></head><body>
-<div class="login-screen" id="loginScreen"><form class="login-card" id="loginForm"><div class="login-mark">S</div><div class="eyebrow">SENAI · MONITORAMENTO INSTITUCIONAL</div><h1>SAEP Inteligente</h1><p>Acesse com seu e-mail e senha cadastrados no sistema.</p><label>E-mail<input id="loginEmail" type="email" autocomplete="username" required placeholder="seu.email@exemplo.com"></label><label>Senha<input id="loginPassword" type="password" autocomplete="current-password" required placeholder="Sua senha"></label><button class="primary login-submit" id="loginButton" type="submit">Entrar</button><div class="login-message" id="loginMessage" role="status"></div><small>O acesso é validado pelo Supabase. Não compartilhe sua senha.</small></form></div>
-<div class="app-shell hidden" id="appShell"><aside class="sidebar" id="sidebar"><div class="brand"><div class="brand-mark">S</div><div><strong>SAEP Inteligente</strong><small>Gestão de avaliações</small></div></div><div class="unit-label">UNIDADE</div><div class="unit-name">Minha unidade SENAI</div><nav id="navigation">
-<button class="nav-item active" data-view="dashboard"><span>▦</span> Visão geral</button>
-<button class="nav-item" data-view="agenda"><span>▣</span> Agenda SAEP</button>
-<button class="nav-item" data-view="professores"><span>♙</span> Professores</button>
-<button class="nav-item" data-view="comunicacao"><span>✉</span> Modelos de e-mail</button>
-<button class="nav-item" data-view="turmas"><span>▤</span> Turmas e alunos</button>
-<button class="nav-item hidden" data-view="matrizes"><span>▦</span> Matrizes de Referência</button>
-<button class="nav-item" data-view="resultados"><span>▥</span> Resultados e notas</button>
-<button class="nav-item" data-view="competencias"><span>◈</span> Competências</button>
-<button class="nav-item" data-view="relatorios"><span>▧</span> Relatórios</button><div class="nav-separator"></div>
-<button class="nav-item" data-view="usuarios"><span>♙</span> Usuários e acessos</button><button class="nav-item" data-view="configuracoes"><span>⚙</span> Configurações</button></nav><div class="sidebar-bottom"><div class="avatar" id="userAvatar">US</div><div class="user-ident"><strong id="userName">Usuário</strong><small id="userRole">Perfil</small></div><button class="logout-button" id="logoutButton" type="button" title="Sair">Sair</button></div></aside>
-<main class="main"><header class="topbar"><button class="mobile-menu" id="mobileMenu">☰</button><div><div class="eyebrow">MONITORAMENTO INSTITUCIONAL</div><h1 id="pageTitle">Visão geral</h1></div><div class="top-actions"><span class="demo-pill" id="dataModePill">AGUARDANDO DADOS</span><button class="icon-button" title="Notificações">♧</button><div class="date-label" id="today"></div></div></header><section class="content" id="content"></section></main></div><input type="file" id="fileInput" accept=".xlsx,.xls,.csv" hidden><div class="toast" id="toast"></div><script src="app.js?v=20261208-100"></script><script src="supabase-config.js"></script><script src="auth.js?v=20261208-100"></script></body></html>
+<html lang="pt-BR">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="theme-color" content="#102b50">
+    <meta name="version" content="1.0.0">
+
+    <link rel="icon" type="image/x-icon" href="./favicon.ico?v=1">
+
+    <title>SAEP Inteligente | Gestão de Simulados</title>
+
+    <link rel="stylesheet" href="style.css?v=20261208-100">
+
+    <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+</head>
+
+<body>
+
+    <div class="login-screen" id="loginScreen">
+        <form class="login-card" id="loginForm">
+
+            <div class="login-mark">S</div>
+
+            <div class="eyebrow">
+                SENAI · MONITORAMENTO INSTITUCIONAL
+            </div>
+
+            <h1>SAEP Inteligente</h1>
+
+            <p>Acesse com seu e-mail e senha cadastrados no sistema.</p>
+
+            <label>
+                E-mail
+                <input
+                    id="loginEmail"
+                    type="email"
+                    autocomplete="username"
+                    required
+                    placeholder="seu.email@exemplo.com">
+            </label>
+
+            <label>
+                Senha
+                <input
+                    id="loginPassword"
+                    type="password"
+                    autocomplete="current-password"
+                    required
+                    placeholder="Sua senha">
+            </label>
+
+            <button
+                class="primary login-submit"
+                id="loginButton"
+                type="submit">
+                Entrar
+            </button>
+
+            <div
+                class="login-message"
+                id="loginMessage"
+                role="status">
+            </div>
+
+            <small>
+                O acesso é validado pelo Supabase. Não compartilhe sua senha.
+            </small>
+
+        </form>
+    </div>
+
+    <div class="app-shell hidden" id="appShell">
+
+        <aside class="sidebar" id="sidebar">
+
+            <div class="brand">
+
+                <div class="brand-mark">S</div>
+
+                <div>
+                    <strong>SAEP Inteligente</strong>
+
+                    <small>Gestão de avaliações</small>
+
+                    <small style="display:block; margin-top:4px; opacity:0.75;">
+                        Versão 1.0.0
+                    </small>
+                </div>
+
+            </div>
+
+            <div class="unit-label">UNIDADE</div>
+
+            <div class="unit-name">Minha unidade SENAI</div>
+
+            <nav id="navigation">
+
+                <button class="nav-item active" data-view="dashboard">
+                    <span>▦</span> Visão geral
+                </button>
+
+                <button class="nav-item" data-view="agenda">
+                    <span>▣</span> Agenda SAEP
+                </button>
+
+                <button class="nav-item" data-view="professores">
+                    <span>♙</span> Professores
+                </button>
+
+                <button class="nav-item" data-view="comunicacao">
+                    <span>✉</span> Modelos de e-mail
+                </button>
+
+                <button class="nav-item" data-view="turmas">
+                    <span>▤</span> Turmas e alunos
+                </button>
+
+                <button class="nav-item hidden" data-view="matrizes">
+                    <span>▦</span> Matrizes de Referência
+                </button>
+
+                <button class="nav-item" data-view="resultados">
+                    <span>▥</span> Resultados e notas
+                </button>
+
+                <button class="nav-item" data-view="competencias">
+                    <span>◈</span> Competências
+                </button>
+
+                <button class="nav-item" data-view="relatorios">
+                    <span>▧</span> Relatórios
+                </button>
+
+                <div class="nav-separator"></div>
+
+                <button class="nav-item" data-view="usuarios">
+                    <span>♙</span> Usuários e acessos
+                </button>
+
+                <button class="nav-item" data-view="configuracoes">
+                    <span>⚙</span> Configurações
+                </button>
+
+            </nav>
+
+            <div class="sidebar-bottom">
+
+                <div class="avatar" id="userAvatar">US</div>
+
+                <div class="user-ident">
+                    <strong id="userName">Usuário</strong>
+                    <small id="userRole">Perfil</small>
+                </div>
+
+                <button
+                    class="logout-button"
+                    id="logoutButton"
+                    type="button"
+                    title="Sair">
+                    Sair
+                </button>
+
+            </div>
+
+        </aside>
+
+        <main class="main">
+
+            <header class="topbar">
+
+                <button class="mobile-menu" id="mobileMenu">
+                    ☰
+                </button>
+
+                <div>
+                    <div class="eyebrow">
+                        MONITORAMENTO INSTITUCIONAL
+                    </div>
+
+                    <h1 id="pageTitle">Visão geral</h1>
+                </div>
+
+                <div class="top-actions">
+
+                    <span class="demo-pill" id="dataModePill">
+                        AGUARDANDO DADOS
+                    </span>
+
+                    <button class="icon-button" title="Notificações">
+                        ♧
+                    </button>
+
+                    <div class="date-label" id="today"></div>
+
+                </div>
+
+            </header>
+
+            <section class="content" id="content"></section>
+
+        </main>
+
+    </div>
+
+    <input
+        type="file"
+        id="fileInput"
+        accept=".xlsx,.xls,.csv"
+        hidden>
+
+    <div class="toast" id="toast"></div>
+
+    <script src="app.js?v=20261208-100"></script>
+    <script src="supabase-config.js"></script>
+    <script src="auth.js?v=20261208-100"></script>
+
+</body>
+</html>
