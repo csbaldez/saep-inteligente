@@ -523,7 +523,7 @@
         }
 
         if (!data.ativo) {
-          throw Error('Seu perfil está inativo.');
+          throw Error('Sua conta está bloqueada. Entre em contato com o administrador do sistema.');
         }
 
         if (!allowedViews[data.papel]) {
@@ -557,8 +557,7 @@
         await client.auth.signOut();
 
         showLogin(
-          'Não foi possível carregar seu perfil: ' +
-          (err.message || 'erro inesperado')
+          err.message === 'Sua conta está bloqueada. Entre em contato com o administrador do sistema.' ? err.message : 'Não foi possível carregar seu perfil: ' + (err.message || 'erro inesperado')
         );
 
       } finally {
